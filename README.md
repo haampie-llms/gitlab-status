@@ -20,12 +20,12 @@ this site's hostname takes you directly to its CI status.
 
 | URL | Description |
 | --- | --- |
-| `/` | Latest pipeline for every branch (running, finished in the last 24 hours, older), with job counts and failures, the longest-running jobs of all running pipelines, and the jobs waiting for a runner by the tags they need |
+| `/` | Latest pipeline for every branch (running, finished in the last 24 hours, older), with job counts and failures, the longest-running jobs of all running pipelines, and the jobs waiting for a runner grouped by runner tags |
 | `/<owner>/<repo>/pull/<number>` (also `…/files`, `…/checks`) | Latest pipeline for a pull request: failed jobs, active jobs while running, and earlier pipelines |
 | `/<owner>/<repo>/commit/<sha>`, `/<owner>/<repo>/pull/<number>/commits/<sha>` | Pipeline status for a specific commit (either the PR head or the CI merge commit) |
 | `/<owner>/<repo>/tree/<branch>` | Pipeline status for a non-PR branch |
 | `/<owner>/<repo>/job/<id>` (also `….txt`) | Excerpt from the end of a failed job's log (plain text only) |
-| `/waiting` | The jobs waiting for a runner, by the tags they need, each with its pull request, stack, and pipeline |
+| `/waiting` | The jobs waiting for a runner, grouped by runner tags, each with its pull request, stack, pipeline, and wait time |
 | `/sync.txt` | Single-line sync timestamp and remaining backlog |
 | `/status.json` | Sync status, queue length, and request/error counters |
 | `/llms.txt` | Site summary for LLM agents |
@@ -65,33 +65,31 @@ still running, its most recent finished pipeline is included as well.
 
 Running pipelines also show their **longest-running jobs** (builds like `llvm`
 or `paraview` can take hours) and how many jobs are waiting for a runner, along
-with the timestamp of that snapshot. A pipeline with zero running jobs and a
-pending queue is blocked on runners rather than a slow build. The overview lists
-the ten longest-running jobs of all running pipelines together, below the table
-of running pipelines, to show at a glance which builds hold runners the longest.
+with the snapshot timestamp. A pipeline with jobs waiting but none running is
+blocked on runners rather than on a slow build. Below the table of running
+pipelines, the overview lists the ten longest-running jobs across all of them,
+to show which builds hold runners the longest.
 
-Next to the time a job has been running is how long it **usually takes**: the
-median of the earlier runs of the same package in the same stack, as a rough
-estimate. It is a time of the past next to a current one, so the HTML pages
-dim it, in a column of its own. A running job is marked with a `!` when it
-**runs unusually long**: more than twice that median. This is a rough hint that
-a job may be stuck, not a finding. The earlier runs are at most nine, they are
-matched by package name only, so they can be builds of another version or with
-other variants, and a package needs three of them before either is shown.
+Next to each job's running time is how long it **usually takes**: the median of
+up to nine earlier runs of the same package in the same stack, shown once at
+least three runs are recorded. Runs are matched by package name only, so they
+may be other versions or variants, which makes this a rough estimate. On the
+HTML pages it is dimmed and in a column of its own, to keep history apart from
+live times. A job is marked with `!` when it **runs unusually long**: more than
+twice that median plus ten minutes. That is a hint that it may be stuck, not a
+finding.
 
-Below the longest-running jobs, the overview lists the **jobs waiting for a
-runner** by the tags they need a runner to have, with how long the one that
-has waited longest has been waiting, the longest wait first. That shows which
-kind of runner is the bottleneck: many jobs that became ready a minute ago are
-a burst, a few that have been waiting for an hour are a shortage. It is not a
-place in a queue, as GitLab does not hand jobs out in the order they came in.
-For the same reason the jobs that are still waiting do not say how long a job
-waits: those that got a runner quickly are not among them. Next to the longest
-wait is therefore how long a job with those tags **usually waits**, which is
-the median wait of the running jobs that got their runner in the last hour.
-Jobs that started and have ended since are not seen, so it is a sample. The
-tags of a row link to the jobs themselves on `/waiting`: which pull requests
-they belong to, in which stack and pipeline, and how long each has been waiting.
+Below the longest-running jobs, the overview groups the **jobs waiting for a
+runner** by runner tags, longest wait first. This tells a burst from a
+shortage: many jobs waiting for a minute are a burst, a few waiting for an hour
+point to a shortage of that kind of runner. The longest wait is not a queue
+position, since GitLab does not assign jobs in arrival order. Jobs still
+waiting also skew high, because jobs that got a runner quickly are already
+running. So next to the longest wait, the table shows how long a job with those
+tags **usually waits**: the median wait of running jobs that got a runner in
+the last hour (a sample, as it leaves out jobs that have already finished).
+The tags of a row link to `/waiting`, which lists each waiting job with its
+pull request, stack, pipeline, and wait time.
 
 The site uses plain HTML and CSS with automatic light/dark mode and a 60-second
 meta refresh. The only JavaScript is a one-liner that fetches `/sync.txt` into
