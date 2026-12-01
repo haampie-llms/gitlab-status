@@ -248,6 +248,7 @@ col.jobs { width: 5.5em; } col.count { width: 7em; }
 col.stacks { width: 11em; } col.time { width: 9em; } col.id { width: 6em; }
 col.stack { width: 17em; } col.stage { width: 10.5em; } col.reason { width: 17em; }
 col.log { width: 5.5em; }
+footer { margin-top: 3em; padding-top: 0.8em; border-top: 1px solid var(--line); }
 iframe { border: 0; width: 100%; height: 1.6em; }
 .success { color: var(--ok); }
 .failed { color: var(--bad); font-weight: bold; }
@@ -298,14 +299,13 @@ fn page_start(out: &mut String, title: &str, text: Option<&str>, status: Option<
     let _ = write!(out, "<style>\n{STYLE}</style>\n</head>\n<body>\n");
 }
 
-/// When the data was last synced; a tiny page of its own so that it stays
-/// current without regenerating every page.
-fn sync_frame(out: &mut String) {
-    out.push_str("<iframe src=\"/sync.html\" title=\"sync status\"></iframe>\n");
-}
-
+/// Every page ends with a footer saying when the data was last synced. That
+/// line is a tiny page of its own, so it stays current without regenerating
+/// every page.
 fn page_end(out: &mut String) {
-    out.push_str("</body>\n</html>\n");
+    out.push_str(
+        "<footer><iframe src=\"/sync.html\" title=\"sync status\"></iframe></footer>\n</body>\n</html>\n",
+    );
 }
 
 struct Links<'a> {
@@ -634,7 +634,6 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
         project = Esc(&cfg.project),
         host = Esc(host),
     );
-    sync_frame(&mut out);
     let sections = latest(st, now);
     let mut jump = String::new();
     for (i, rows) in sections.iter().enumerate().filter(|(_, rows)| !rows.is_empty()) {
@@ -797,7 +796,6 @@ fn ref_page(st: &State, cfg: &Config, ref_: &str, pipes: &[&Pipeline]) -> String
         }
     }
     detail(&mut out, cfg, &[("Branch", branches.join(", "))], pipes);
-    sync_frame(&mut out);
     page_end(&mut out);
     out
 }
@@ -835,7 +833,6 @@ fn commit_page(st: &State, cfg: &Config, sha: &str, pipes: &[&Pipeline]) -> Stri
         }
     }
     detail(&mut out, cfg, &lead_rows, pipes);
-    sync_frame(&mut out);
     page_end(&mut out);
     out
 }
@@ -852,7 +849,6 @@ fn not_found(cfg: &Config) -> String {
         cfg.retention / 86400,
         Esc(&cfg.github_repo),
     );
-    sync_frame(&mut out);
     page_end(&mut out);
     out
 }
@@ -1146,10 +1142,10 @@ fn sync_line(shared: &Shared) -> String {
         let _ = write!(out, "Not synced with {} yet.", Esc(host));
     } else {
         let iso = time::iso(synced);
-        let _ = write!(out, "Synced with {} at {} {} UTC.", Esc(host), &iso[..10], &iso[11..19]);
+        let _ = write!(out, "Last synced with {} at {} {} UTC.", Esc(host), &iso[..10], &iso[11..19]);
     }
     if backlog > 0 {
-        let _ = write!(out, " Still loading details of {backlog} pipelines.");
+        let _ = write!(out, " Still loading details of {}.", plural(backlog, "pipeline"));
     }
     out.push_str("\n</body>\n</html>\n");
     out
@@ -1479,7 +1475,9 @@ mod tests {
              <td>11-30 23:23</td><td class=\"num\"></td></tr>",
             "a".repeat(40)
         )));
-        assert!(page.trim_end().ends_with("<iframe src=\"/sync.html\" title=\"sync status\"></iframe>\n</body>\n</html>"));
+        let end = "<footer><iframe src=\"/sync.html\" title=\"sync status\"></iframe></footer>\n</body>\n</html>";
+        assert!(page.trim_end().ends_with(end) && html.trim_end().ends_with(end));
+        assert_eq!(html.matches("<iframe").count(), 1);
         assert!(page.contains("<link rel=\"alternate\" type=\"text/plain\" href=\"/org/repo/pull/7.txt\">"));
         assert!(page.contains("wait-for-&lt;jobs&gt;"), "job names are escaped");
         assert!(page.contains("<title>✗ failed #7 · org/repo GitLab CI</title>"));
