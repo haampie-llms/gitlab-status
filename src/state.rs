@@ -53,8 +53,8 @@ const MAX_RUNS: usize = 9;
 /// A job that ended between two looks at its pipeline further apart than this
 /// (the service was down, say) is not timed.
 const MAX_GAP: i64 = 900;
-/// Fewest earlier runs to call a job slow, and by how much it has to exceed
-/// them: the end of a run is only known to within a few minutes.
+/// Fewest earlier runs to call a job slow, and the margin it has to exceed
+/// them by: the end of a run is only known to within a few minutes.
 const MIN_RUNS: usize = 3;
 const SLACK: i64 = 600;
 
@@ -71,15 +71,16 @@ pub struct Runs {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Usual {
     pub median: i64,
-    pub longest: i64,
     pub runs: usize,
 }
 
 impl Usual {
     /// Whether a job that has been running for `secs` takes clearly longer
-    /// than before: over twice the median, and longer than every earlier run.
+    /// than before: over twice the median. The longest earlier run is not
+    /// looked at, as a single odd one (a job that hung and was retried, say)
+    /// would hide every slow job after it.
     pub fn exceeded(&self, secs: i64) -> bool {
-        self.runs >= MIN_RUNS && secs > self.longest.max(2 * self.median) + SLACK
+        self.runs >= MIN_RUNS && secs > 2 * self.median + SLACK
     }
 }
 
@@ -460,7 +461,8 @@ impl State {
         let runs = self.durations.get(&kind(stack, job))?;
         let mut took: Vec<i64> = runs.took.iter().map(|(_, secs)| *secs as i64).collect();
         took.sort_unstable();
-        Some(Usual { median: *took.get(took.len() / 2)?, longest: *took.last()?, runs: took.len() })
+        let (low, high) = (*took.get(took.len().checked_sub(1)? / 2)?, took[took.len() / 2]);
+        Some(Usual { median: (low + high) / 2, runs: took.len() })
     }
 
     /// PR numbers whose GitHub label has not been looked up yet.
@@ -1178,11 +1180,11 @@ mod tests {
         // curl failed, which is known by then; hdf5 is found to have failed later.
         s.apply_job_event(11, job(7, "curl@8 /ghi E4S"), "failed");
         s.apply_active(10, 1300, Active::default(), vec![(11, listed(&[&llvm]))]);
-        let took = |s: &State, name: &str| s.usual("e4s", name).map(|u| (u.median, u.longest, u.runs));
-        assert_eq!(took(&s, "zlib@1.3 /def E4S"), Some((250, 250, 1)));
-        assert_eq!(took(&s, "zlib@1.4 /xyz E4S"), Some((250, 250, 1)), "another version or hash of it");
+        let took = |s: &State, name: &str| s.usual("e4s", name).map(|u| (u.median, u.runs));
+        assert_eq!(took(&s, "zlib@1.3 /def E4S"), Some((250, 1)));
+        assert_eq!(took(&s, "zlib@1.4 /xyz E4S"), Some((250, 1)), "another version or hash of it");
         assert_eq!((s.usual("hep", "zlib@1.3 /def E4S"), took(&s, "curl@8 /ghi E4S")), (None, None));
-        assert_eq!(took(&s, "hdf5@1.14 /jkl E4S"), Some((190, 190, 1)));
+        assert_eq!(took(&s, "hdf5@1.14 /jkl E4S"), Some((190, 1)));
         s.apply_jobs(10, Some(11), vec![job(7, "curl@8 /ghi E4S"), job(8, "hdf5@1.14 /jkl E4S")], false);
         assert_eq!(took(&s, "hdf5@1.14 /jkl E4S"), None);
         // A list that GitLab cut off does not say that a job ended.
@@ -1196,7 +1198,7 @@ mod tests {
         let at = 1901 + MAX_GAP;
         s.apply_active(10, at, Active::default(), vec![(11, listed(&[&llvm]))]);
         assert!(s.apply_child(info(11, "failed", at + 100)));
-        assert_eq!(took(&s, "llvm@21.1.0 /abc E4S"), Some((at + 50 - 400, at + 50 - 400, 1)));
+        assert_eq!(took(&s, "llvm@21.1.0 /abc E4S"), Some((at + 50 - 400, 1)));
         // Those of a canceled pipeline were stopped.
         s.apply_parent(info(20, "running", 100));
         s.apply_bridges(20, vec![bridge(2, "hep-build", "running", Some((21, "running")))]);
@@ -1204,18 +1206,19 @@ mod tests {
         assert!(s.apply_child(info(21, "canceled", 1100)));
         assert_eq!(s.usual("hep", "llvm@21.1.0 /abc E4S"), None);
 
-        // Only the last runs are kept, and the median and the longest of them are what count.
+        // Only the last runs are kept, and their median is what counts.
         for (id, secs) in (100..).zip([9000, 3000, 3600, 3300, 7000, 3500, 3400, 3200, 3100, 3700]) {
             let job = run(id, "root@6 /mno E4S", 0);
             record(&mut s.durations, "e4s", &[], [&job].into_iter(), secs, secs);
         }
         let usual = s.usual("e4s", "root@6 /mno E4S").unwrap();
-        assert_eq!((usual.median, usual.longest, usual.runs), (3400, 7000, MAX_RUNS));
-        // Slow is more than twice the median and more than ever before, with a margin.
-        assert!(!usual.exceeded(7000 + SLACK) && usual.exceeded(7001 + SLACK));
-        let few = Usual { median: 600, longest: 700, runs: MIN_RUNS };
-        assert!(!few.exceeded(1200 + SLACK) && few.exceeded(1201 + SLACK));
-        assert!(!Usual { runs: MIN_RUNS - 1, ..few }.exceeded(99999));
+        assert_eq!((usual.median, usual.runs), (3400, MAX_RUNS));
+        // Slow is more than twice the median, with a margin; one long run does not change that.
+        assert!(!usual.exceeded(6800 + SLACK) && usual.exceeded(6801 + SLACK));
+        assert!(!Usual { runs: MIN_RUNS - 1, ..usual }.exceeded(99999));
+        s.durations.get_mut("e4s root").unwrap().took.remove(0);
+        assert_eq!(s.usual("e4s", "root@6 /mno E4S").map(|u| (u.median, u.runs)), Some((3450, 8)));
+        record(&mut s.durations, "e4s", &[], [&run(110, "root@6 /mno E4S", 0)].into_iter(), 3400, 3400);
 
         // They survive a restart, and are dropped when the last of them is too old.
         let mut s: State = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();

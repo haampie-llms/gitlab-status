@@ -70,8 +70,8 @@ the ten longest-running jobs of all running pipelines together, below the table
 of running pipelines, to show at a glance which builds hold runners the longest.
 
 A running job is marked with a `!` when it **runs unusually long**: more than
-twice the median of the earlier runs of the same package in the same stack, and
-longer than every one of them. This is a rough hint that a job may be stuck, not
+twice the median of the earlier runs of the same package in the same stack.
+This is a rough hint that a job may be stuck, not
 a finding. The earlier runs are at most nine, they are matched by package name
 only, so they can be builds of another version or with other variants, and a
 package needs three of them before any job is marked.

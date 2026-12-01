@@ -575,17 +575,12 @@ fn running_cells(links: &Links, stack: &str, job: &Running) -> String {
     )
 }
 
-/// What is known about a job that runs clearly longer than the earlier runs of
-/// its package in its stack, in plain text; nothing for any other job. It is a
-/// hint and worded as one: the runs are few, and are not all of the same build.
+/// What a job that runs clearly longer than the earlier runs of its package in
+/// its stack is compared with, in plain text; nothing for any other job. It is
+/// a hint and worded as one: the runs are few, and are not all of the same build.
 fn slow_note(st: &State, stack: &str, job: &Running, at: i64) -> Option<String> {
     let usual = st.usual(stack, &job.name).filter(|u| u.exceeded(at - job.started))?;
-    Some(format!(
-        "the last {} runs of this package in this stack took {} at most, median {}",
-        usual.runs,
-        took(usual.longest),
-        took(usual.median)
-    ))
+    Some(format!("the last {} runs of this package in this stack took {} (median)", usual.runs, took(usual.median)))
 }
 
 /// The cell that says how long a job had been running at `at`, with a `!` in
@@ -2042,17 +2037,19 @@ mod tests {
         let llvm = crate::state::Runs { last: 1796081000, took: vec![(1, 3000), (2, 4000), (3, 3600)] };
         st.durations.insert("hep llvm".into(), llvm);
         let mark = "<td class=\"num\" title=\"started 2026-11-30 21:12 UTC\"><abbr class=\"slow\" title=\"Unusually long: the last 3 runs \
-                    of this package in this stack took 1h 6m at most, median 1h 0m. A rough hint: those were not all \
+                    of this package in this stack took 1h 0m (median). A rough hint: those were not all \
                     the same build as this one.\">!</abbr> 2h 14m</td>";
         let (page, html) = (pr9(&st), index(&st, &cfg, 1796081600));
         assert!(page.contains(mark) && html.contains(mark));
         assert_eq!(page.matches("title=\"Unusually").count(), 1, "root has no earlier runs");
-        let note = "llvm@21.1.0 /abcdefg HEP, 2h 14m (!: the last 3 runs of this package in this stack took 1h 6m \
-                    at most, median 1h 0m)\n";
+        let note = "llvm@21.1.0 /abcdefg HEP, 2h 14m (!: the last 3 runs of this package in this stack took 1h 0m \
+                    (median))\n";
         assert!(ref_text(&st, &cfg, &Elsewhere::new(&st), "pr9_wip", &[&st.pipelines[&13]]).contains(note));
         assert!(index_text(&st, &cfg, 1796081600).contains(note));
-        // It has taken this long before: no mark.
-        st.durations.get_mut("hep llvm").unwrap().took.push((4, 7500));
+        // One run that took as long does not take the mark away, a higher median does.
+        st.durations.get_mut("hep llvm").unwrap().took.extend([(4, 9000), (5, 3100)]);
+        assert!(pr9(&st).contains("Unusually long: the last 5 runs of this package in this stack took 1h 0m (median)."));
+        st.durations.get_mut("hep llvm").unwrap().took.extend([(6, 8000), (7, 8500)]);
         assert!(!pr9(&st).contains("Unusually") && !index_text(&st, &cfg, 1796081600).contains("(!"));
 
         // Nothing running, some waiting: the pipeline is held up by runners.
