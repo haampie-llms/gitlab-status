@@ -2,6 +2,7 @@
 //! into static HTML files, so that "which jobs failed for my PR" is one small
 //! file served by nginx instead of a dozen slow GitLab pages.
 
+mod excerpt;
 mod github;
 mod gitlab;
 mod hook;
@@ -34,6 +35,8 @@ Configuration is read from environment variables:
   REFRESH_SECS     how often running pipelines are looked at
                    again (job counts, new failures)               [300]
   REQUEST_GAP_MS   minimum pause between two GitLab requests      [100]
+  EXCERPT_BYTES    how much of the end of a failed job's log to
+                   keep and show; 0 for none                      [4096]
   WEBHOOK_SECRET   enables the webhook receiver; must match the
                    secret token configured in GitLab              [none]
   WEBHOOK_LISTEN   address of the webhook receiver                [127.0.0.1:8787]
@@ -52,6 +55,8 @@ pub struct Config {
     pub poll: u64,
     pub refresh: i64,
     pub gap: Duration,
+    /// Bytes of a failed job's log to keep as an excerpt; 0 for none.
+    pub excerpt: usize,
     pub hook_secret: Option<String>,
     pub hook_listen: String,
 }
@@ -127,6 +132,7 @@ fn config() -> Config {
         poll: env_num("POLL_SECS", 20).max(1),
         refresh: env_num("REFRESH_SECS", 300).max(30) as i64,
         gap: Duration::from_millis(env_num("REQUEST_GAP_MS", 100)),
+        excerpt: env_num("EXCERPT_BYTES", 4096).min(32 << 10) as usize,
         hook_secret: env("WEBHOOK_SECRET"),
         hook_listen: env("WEBHOOK_LISTEN").unwrap_or_else(|| "127.0.0.1:8787".into()),
     }
@@ -217,7 +223,8 @@ fn main() {
         cfg.refresh,
         cfg.retention / 86400
     ));
-    let state = load(&cfg);
+    let mut state = load(&cfg);
+    state.want_excerpts = cfg.excerpt > 0;
     let shared = Arc::new(Shared {
         cfg,
         state: Mutex::new(state),

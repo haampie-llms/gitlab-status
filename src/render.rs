@@ -25,11 +25,20 @@ pub struct Site {
     /// When the overview was last rendered; its sections depend on the clock.
     index_at: i64,
     first_pass: bool,
+    /// Directory of the log excerpts, which `sweep` leaves alone.
+    excerpts: PathBuf,
 }
 
 impl Site {
     pub fn new(root: PathBuf) -> Self {
-        Site { root, hashes: HashMap::new(), by_ref: HashMap::new(), index_at: 0, first_pass: true }
+        Site {
+            root,
+            hashes: HashMap::new(),
+            by_ref: HashMap::new(),
+            index_at: 0,
+            first_pass: true,
+            excerpts: PathBuf::new(),
+        }
     }
 
     fn put(&mut self, rel: &str, body: &str) {
@@ -39,19 +48,7 @@ impl Site {
         if self.hashes.get(rel) == Some(&hash) {
             return;
         }
-        let mut gz = GzEncoder::new(Vec::with_capacity(body.len() / 4 + 64), Compression::new(6));
-        let res = gz
-            .write_all(body.as_bytes())
-            .and_then(|_| gz.finish())
-            .and_then(|gz| {
-                let path = self.root.join(rel);
-                if let Some(dir) = path.parent() {
-                    std::fs::create_dir_all(dir)?;
-                }
-                replace(&path, body.as_bytes())?;
-                replace(&with_suffix(&path, ".gz"), &gz)
-            });
-        match res {
+        match write(&self.root.join(rel), body) {
             Ok(()) => {
                 self.hashes.insert(rel.to_string(), hash);
             }
@@ -68,12 +65,14 @@ impl Site {
 
     /// Removes pages left behind by a previous run. Only looks below the
     /// repository directory, which holds nothing but generated pages.
-    fn sweep(&self, repo: &str) {
+    fn sweep(&mut self, repo: &str) {
         fn walk(site: &Site, dir: &Path, removed: &mut usize) {
             let Ok(entries) = std::fs::read_dir(dir) else { return };
             for entry in entries.flatten() {
                 let path = entry.path();
                 match entry.file_type() {
+                    // Log excerpts are the poller's, see `gitlab::sweep_excerpts`.
+                    Ok(t) if t.is_dir() && path == site.excerpts => {}
                     Ok(t) if t.is_dir() => {
                         walk(site, &path, removed);
                         let _ = std::fs::remove_dir(&path); // only succeeds when empty
@@ -92,6 +91,7 @@ impl Site {
             }
         }
         let mut removed = 0;
+        self.excerpts = self.root.join(repo).join(EXCERPT_DIR);
         walk(self, &self.root.join(repo), &mut removed);
         if removed > 0 {
             log(&format!("removed {removed} stale files from a previous run"));
@@ -106,6 +106,26 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 }
 
 /// Readers (nginx) never see a half-written file.
+/// Writes a file of the site and its `.gz` twin, creating directories as needed.
+pub fn write(path: &Path, body: &str) -> std::io::Result<()> {
+    let mut gz = GzEncoder::new(Vec::with_capacity(body.len() / 4 + 64), Compression::new(6));
+    gz.write_all(body.as_bytes())?;
+    let gz = gz.finish()?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    replace(path, body.as_bytes())?;
+    replace(&with_suffix(path, ".gz"), &gz)
+}
+
+/// Directory below the repository's pages that holds the log excerpts.
+pub const EXCERPT_DIR: &str = "job";
+
+/// Site path, without the leading slash, of the excerpt of a job's log.
+pub fn excerpt_path(cfg: &Config, job: u64) -> String {
+    format!("{}/{EXCERPT_DIR}/{job}.txt", cfg.github_repo)
+}
+
 fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let tmp = with_suffix(path, ".tmp");
     std::fs::write(&tmp, data)?;
@@ -247,7 +267,7 @@ col.status { width: 7em; } col.pr { width: 5em; } col.progress { width: 9.5em; }
 col.jobs { width: 5.5em; } col.count { width: 7em; }
 col.stacks { width: 11em; } col.time { width: 9em; } col.id { width: 6em; }
 col.stack { width: 17em; } col.stage { width: 10.5em; } col.reason { width: 17em; }
-col.log { width: 5.5em; }
+col.log { width: 8em; }
 footer { margin-top: 3em; padding-top: 0.8em; border-top: 1px solid var(--line);
   color: var(--dim); font-size: small; }
 .success { color: var(--ok); }
@@ -348,12 +368,13 @@ fn stack_summary(p: &Pipeline) -> String {
     out
 }
 
-fn job_row(out: &mut String, links: &Links, stack: &str, job: &Job) {
+/// `excerpt`: whether the end of the job's log is on this site.
+fn job_row(out: &mut String, links: &Links, stack: &str, job: &Job, excerpt: bool) {
     // Cells that may be cut off carry the full text as a tooltip.
     let _ = write!(
         out,
         "<tr{}><td title=\"{stack}\">{stack}</td><td title=\"{name}\"><a href=\"{url}\">{}</a></td>\
-         <td>{}</td><td>{}{}</td><td><a href=\"{url}/raw\">raw log</a></td></tr>\n",
+         <td>{}</td><td>{}{}</td><td>",
         if job.allow_failure { " class=\"allowed\"" } else { "" },
         Esc(&short_name(&job.name)),
         Esc(&job.stage),
@@ -363,6 +384,10 @@ fn job_row(out: &mut String, links: &Links, stack: &str, job: &Job) {
         name = Esc(&job.name),
         url = Esc(&links.job(job.id)),
     );
+    if excerpt {
+        let _ = write!(out, "<a href=\"/{}\">excerpt</a> · ", Href(&excerpt_path(links.cfg, job.id)));
+    }
+    let _ = write!(out, "<a href=\"{}/raw\">full</a></td></tr>\n", Esc(&links.job(job.id)));
 }
 
 fn fact(out: &mut String, name: &str, class: &str, value: &str) {
@@ -377,7 +402,7 @@ fn fact(out: &mut String, name: &str, class: &str, value: &str) {
 /// the subject: its facts, its failed jobs across all child pipelines, and the
 /// stacks that need attention. Superseded pipelines are one table row each.
 /// `lead` are fact rows (name, HTML) that identify the page, shown first.
-fn detail(out: &mut String, cfg: &Config, lead: &[(&str, String)], pipes: &[&Pipeline]) {
+fn detail(out: &mut String, st: &State, cfg: &Config, lead: &[(&str, String)], pipes: &[&Pipeline]) {
     let Some(p) = pipes.first() else { return };
     let links = Links { cfg };
     let short = |sha: &str| sha.get(..10).unwrap_or(sha).to_string();
@@ -478,7 +503,7 @@ fn detail(out: &mut String, cfg: &Config, lead: &[(&str, String)], pipes: &[&Pip
              <tr><th>Stack</th><th>Job</th><th>Stage</th><th>Reason</th><th>Log</th></tr>\n",
         );
         for (stack, job) in rows {
-            job_row(out, &links, stack, job);
+            job_row(out, &links, stack, job, st.has_excerpt(job.id));
         }
         out.push_str("</table>\n");
     }
@@ -799,7 +824,7 @@ fn ref_page(st: &State, cfg: &Config, ref_: &str, pipes: &[&Pipeline]) -> String
             );
         }
     }
-    detail(&mut out, cfg, &[("Branch", branches.join(", "))], pipes);
+    detail(&mut out, st, cfg, &[("Branch", branches.join(", "))], pipes);
     page_end(&mut out);
     out
 }
@@ -836,7 +861,7 @@ fn commit_page(st: &State, cfg: &Config, sha: &str, pipes: &[&Pipeline]) -> Stri
             None => lead_rows.push(("Branch", format!("<a href=\"{}\"><code>{}</code></a>", Href(&url), Esc(ref_)))),
         }
     }
-    detail(&mut out, cfg, &lead_rows, pipes);
+    detail(&mut out, st, cfg, &lead_rows, pipes);
     page_end(&mut out);
     out
 }
@@ -1026,7 +1051,10 @@ fn pipelines_text(out: &mut String, cfg: &Config, pipes: &[&Pipeline]) {
         }
     }
     if listed {
-        let _ = write!(out, "job log: {}/{}/-/jobs/<id>/raw\n", cfg.gitlab_url, cfg.project);
+        if cfg.excerpt > 0 {
+            let _ = write!(out, "end of a job's log: /{}/{EXCERPT_DIR}/<id>.txt\n", cfg.github_repo);
+        }
+        let _ = write!(out, "full log: {}/{}/-/jobs/<id>/raw\n", cfg.gitlab_url, cfg.project);
     }
 }
 
@@ -1120,8 +1148,17 @@ fn llms_txt(cfg: &Config) -> String {
          - /{repo}/tree/<branch>: the same for a branch such as develop\n\
          - /: latest pipeline of every branch, one line each\n\
          - /sync.txt: time of the last sync with GitLab, one line (/status.json has more)\n\n\
-         Failed job lines start with the GitLab job id. Raw log of a job: \
+         Failed job lines start with the GitLab job id. {excerpt}Full log of a job: \
          {url}/{project}/-/jobs/<id>/raw\n",
+        excerpt = if cfg.excerpt > 0 {
+            format!(
+                "The end of a failed job's log, where the error usually is (about {} KB): /{repo}/{EXCERPT_DIR}/<id>.txt\n",
+                cfg.excerpt.div_ceil(1024),
+                repo = cfg.github_repo
+            )
+        } else {
+            String::new()
+        },
         repo = cfg.github_repo,
         url = cfg.gitlab_url,
         project = cfg.project,
@@ -1291,6 +1328,7 @@ mod tests {
             poll: 20,
             refresh: 300,
             gap: std::time::Duration::ZERO,
+            excerpt: 4096,
             hook_secret: None,
             hook_listen: String::new(),
         }
@@ -1386,7 +1424,8 @@ mod tests {
              stacks: 1 failed (e4s), 1 success, 1 skipped\n\
              older pipelines:\n\
              \x20 5 failed, 2026-11-30 23:23 UTC\n\
-             job log: https://gitlab.example/grp/proj/-/jobs/<id>/raw\n"
+             end of a job's log: /org/repo/job/<id>.txt\n\
+             full log: https://gitlab.example/grp/proj/-/jobs/<id>/raw\n"
         );
         assert_eq!(
             index_text(&st, &cfg, 1796081600),
@@ -1400,7 +1439,8 @@ mod tests {
 
     #[test]
     fn html_pages() {
-        let (cfg, st) = (cfg(), state());
+        let (cfg, mut st) = (cfg(), state());
+        st.set_excerpt(101, true);
         let html = index(&st, &cfg, 1796081600);
         for ((title, anchor), n) in SECTIONS.iter().zip(ANCHORS).zip([2, 1, 1]) {
             assert!(html.contains(&format!("<h2 id=\"{anchor}\">{title} ({n})</h2>")), "{title}");
@@ -1471,6 +1511,12 @@ mod tests {
              <td>11-30 23:23</td><td class=\"num\"></td></tr>",
             "a".repeat(40)
         )));
+        // The log cell: the excerpt on this site if there is one, and GitLab's full log.
+        assert!(page.contains(
+            "<td><a href=\"/org/repo/job/101.txt\">excerpt</a> · \
+             <a href=\"https://gitlab.example/grp/proj/-/jobs/101/raw\">full</a></td></tr>"
+        ));
+        assert!(page.contains("<td><a href=\"https://gitlab.example/grp/proj/-/jobs/102/raw\">full</a></td></tr>"));
         assert!(page.ends_with(PAGE_END) && html.ends_with(PAGE_END));
         assert_eq!(html.matches("<script").count(), 1, "the footer's fetch is the only script");
         assert!(!html.contains("<iframe"));

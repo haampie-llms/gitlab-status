@@ -152,6 +152,8 @@ pub enum Task {
         counts: bool,
     },
     Child { parent: u64, id: u64 },
+    /// Fetch the end of a failed job's log.
+    Log { job: u64 },
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -171,6 +173,13 @@ pub struct State {
     /// means it was looked up and there is none.
     #[serde(default)]
     pub labels: BTreeMap<u64, String>,
+    /// Failed jobs whose log was looked at: true if an excerpt of it was
+    /// written to the site, false if there is none to be had.
+    #[serde(default)]
+    pub excerpts: BTreeMap<u64, bool>,
+    /// Whether log excerpts are wanted at all.
+    #[serde(skip)]
+    pub want_excerpts: bool,
     #[serde(skip)]
     pub child_parent: HashMap<u64, u64>,
     /// Refs whose pages must be re-rendered.
@@ -623,6 +632,9 @@ impl State {
             }
         }
         let Some((_, parent, child)) = stale else {
+            if let Some(job) = self.next_excerpt() {
+                return Some(Task::Log { job });
+            }
             // Nothing else to do: sizes of pipelines that finished before we
             // were watching, newest first, at most one every 20 seconds.
             if now - self.trickled < 20 {
@@ -653,6 +665,51 @@ impl State {
         }
     }
 
+    /// All failed jobs with the pipeline they are listed under and their
+    /// stack, newest pipeline first.
+    fn failed_jobs(&self) -> impl Iterator<Item = (&Pipeline, Option<&str>, &Job)> {
+        self.pipelines.values().rev().flat_map(|p| {
+            let own = p.failed.iter().map(move |j| (p, None, j));
+            let children = p.stacks.iter().flat_map(move |s| {
+                let jobs = s.child.iter().flat_map(|c| c.failed.iter());
+                jobs.map(move |j| (p, Some(s.name.as_str()), j))
+            });
+            own.chain(children)
+        })
+    }
+
+    /// The next failed job whose log has not been looked at. Nothing marks it
+    /// as taken: it stays next until `set_excerpt` records an outcome.
+    fn next_excerpt(&self) -> Option<u64> {
+        if !self.want_excerpts {
+            return None;
+        }
+        self.failed_jobs().map(|(_, _, j)| j.id).find(|id| !self.excerpts.contains_key(id))
+    }
+
+    /// A failed job and the name of its stack, if it is in a child pipeline.
+    pub fn failed_job(&self, id: u64) -> Option<(&Job, Option<&str>)> {
+        self.failed_jobs().find(|(_, _, j)| j.id == id).map(|(_, stack, j)| (j, stack))
+    }
+
+    /// Records whether an excerpt of the job's log is on the site.
+    pub fn set_excerpt(&mut self, job: u64, have: bool) {
+        let ref_ = self.failed_jobs().find(|(_, _, j)| j.id == job).map(|(p, _, _)| p.ref_.clone());
+        self.excerpts.insert(job, have);
+        self.version += 1;
+        if let (Some(ref_), true) = (ref_, have) {
+            self.touch(&ref_);
+        }
+    }
+
+    pub fn has_excerpt(&self, job: u64) -> bool {
+        self.excerpts.get(&job) == Some(&true)
+    }
+
+    pub fn failed_job_ids(&self) -> HashSet<u64> {
+        self.failed_jobs().map(|(_, _, j)| j.id).collect()
+    }
+
     /// Puts a failed task back in the queue.
     pub fn requeue(&mut self, task: Task) {
         self.inflight = None;
@@ -675,6 +732,8 @@ impl State {
                     c.jobs_dirty = true;
                 }
             }
+            // Stays next in line by itself.
+            Task::Log { .. } => {}
         }
     }
 
@@ -860,6 +919,42 @@ mod tests {
         assert!(s.missing_labels().is_empty());
         s.prune(500);
         assert!(s.labels.is_empty());
+    }
+
+    #[test]
+    fn excerpts() {
+        let mut s = State::default();
+        s.apply_parent(info(10, "failed", 100));
+        s.apply_parent(info(20, "failed", 100));
+        s.apply_bridges(10, vec![bridge(1, "e4s-build", "failed", Some((11, "failed")))]);
+        s.apply_jobs(10, Some(11), vec![job(5, "zlib"), job(4, "hdf5")], false);
+        s.apply_jobs(20, None, vec![job(7, "generate")], false);
+        while s.next_task(1000, 60).is_some() {
+            s.done();
+        }
+        // Off by default; when on, logs come last, newest pipeline first, and
+        // a job stays next until an outcome is recorded.
+        s.want_excerpts = true;
+        assert_eq!(s.next_task(1000, 60), Some(Task::Log { job: 7 }));
+        s.requeue(Task::Log { job: 7 });
+        assert_eq!(s.next_task(1000, 60), Some(Task::Log { job: 7 }));
+        s.dirty_refs.clear();
+        s.set_excerpt(7, false);
+        assert!(s.dirty_refs.is_empty() && !s.has_excerpt(7), "nothing to show");
+        assert_eq!(s.next_task(1000, 60), Some(Task::Log { job: 4 }));
+        assert_eq!(s.failed_job(4).map(|(j, stack)| (j.name.as_str(), stack)), Some(("hdf5", Some("e4s"))));
+        s.set_excerpt(4, true);
+        assert!(s.dirty_refs.contains("pr1_x") && s.has_excerpt(4));
+        assert_eq!(s.next_task(1000, 60), Some(Task::Log { job: 5 }));
+        s.set_excerpt(5, true);
+        assert_eq!(s.next_task(1000, 60), None);
+        // A pipeline with work to do goes before logs.
+        s.apply_job_event(11, job(6, "curl"), "failed");
+        s.pipelines.get_mut(&20).unwrap().jobs_dirty = true;
+        assert!(matches!(s.next_task(1000, 60), Some(Task::Parent { id: 20, .. })));
+        assert_eq!(s.next_task(1000, 60), Some(Task::Log { job: 6 }));
+        assert!(s.apply_job_event(11, job(8, "zlib"), "running"));
+        assert_eq!(s.failed_job_ids(), HashSet::from([4, 6, 7]));
     }
 
     #[test]

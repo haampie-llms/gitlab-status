@@ -4,10 +4,14 @@
 //! changed since the watermark"), plus one or two detail requests for each
 //! pipeline that actually changed. Everything goes over one keep-alive
 //! connection, strictly one request at a time.
+//!
+//! The end of each failed job's log is fetched once, when nothing else is
+//! waiting, and an excerpt of it is written to the site.
 
 use crate::state::{Bridge, Info, Job, Task};
-use crate::{log, time, Shared};
+use crate::{excerpt, log, render, time, Shared};
 use serde::Deserialize;
+use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,6 +21,16 @@ use std::time::{Duration, Instant};
 const OVERLAP: i64 = 60;
 /// Failed jobs kept per pipeline: this many pages of 100.
 const MAX_JOB_PAGES: u32 = 2;
+/// How much of the end of a job log is requested. The script's error is
+/// followed by the output of `after_script`, which has to fit in here too.
+const LOG_WINDOW: u64 = 64 << 10;
+/// Pause between two log requests. Each one makes GitLab go to its object
+/// storage, and none of them is urgent.
+const LOG_GAP: Duration = Duration::from_secs(2);
+/// A log that keeps failing to load is given up on after this many tries.
+const LOG_TRIES: u8 = 3;
+/// Excerpt files that are no longer wanted are removed this often.
+const SWEEP_SECS: u64 = 1800;
 
 #[derive(Debug)]
 pub enum Error {
@@ -136,6 +150,8 @@ struct Client {
     agent: ureq::Agent,
     graphql: String,
     api: String,
+    /// `<gitlab>/<project>/-/jobs`, the web address of a job.
+    jobs: String,
     token: Option<String>,
     gap: Duration,
     last: Instant,
@@ -170,6 +186,39 @@ impl Client {
 }
 
 impl Client {
+    /// The last `LOG_WINDOW` bytes of a job's log and whether that is not the
+    /// whole log, or `None` if the log cannot be had. This is the address
+    /// behind GitLab's "raw log" button: unlike the API's it needs no token
+    /// for a public project, and it honors range requests.
+    fn log_tail(&mut self, shared: &Shared, job: u64) -> Result<Option<(Vec<u8>, bool)>, Error> {
+        std::thread::sleep(self.gap.saturating_sub(self.last.elapsed()));
+        let req = self.agent.get(format!("{}/{job}/raw", self.jobs)).header("Range", format!("bytes=-{LOG_WINDOW}"));
+        shared.requests.fetch_add(1, Ordering::Relaxed);
+        let res = req.call();
+        self.last = Instant::now();
+        let mut resp = res.map_err(|e| Error::Other(e.to_string()))?;
+        let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok());
+        let status = resp.status().as_u16();
+        if status == 429 || status >= 500 {
+            return Err(Error::Http(status, header("retry-after").and_then(|v| v.parse().ok())));
+        }
+        // A private project answers with its sign-in page; a server that
+        // ignores the range sends the whole log, which may be huge.
+        let text = header("content-type").map_or(false, |v| v.starts_with("text/plain"));
+        let length = header("content-length").and_then(|v| v.parse::<u64>().ok());
+        if !matches!(status, 200 | 206) || !text || length.map_or(true, |n| n > LOG_WINDOW) {
+            return Ok(None);
+        }
+        let partial = header("content-range").map_or(false, |v| !v.starts_with("bytes 0-"));
+        let body = resp
+            .body_mut()
+            .with_config()
+            .limit(LOG_WINDOW)
+            .read_to_vec()
+            .map_err(|e| Error::Other(e.to_string()))?;
+        Ok(Some((body, partial)))
+    }
+
     fn query(&mut self, shared: &Shared, query: &str) -> Result<String, Error> {
         std::thread::sleep(self.gap.saturating_sub(self.last.elapsed()));
         let mut req = self.agent.post(&self.graphql).header("Content-Type", "application/json");
@@ -194,6 +243,9 @@ pub struct Poller {
     backoff: u64,
     /// Job counts are an extra; if GraphQL is unavailable say so once.
     counts_warned: bool,
+    last_log: Instant,
+    /// The job whose log failed to load last, and how often in a row.
+    log_failures: (u64, u8),
 }
 
 impl Poller {
@@ -211,17 +263,26 @@ impl Poller {
             agent,
             graphql: format!("{}/api/graphql", cfg.gitlab_url),
             api,
+            jobs: format!("{}/{}/-/jobs", cfg.gitlab_url, cfg.project),
             token: cfg.token.clone(),
             gap: cfg.gap,
             last: Instant::now(),
         };
-        Poller { shared, client, backoff: 0, counts_warned: false }
+        Poller { shared, client, backoff: 0, counts_warned: false, last_log: Instant::now(), log_failures: (0, 0) }
     }
 
     pub fn run(mut self) {
         let poll = Duration::from_secs(self.shared.cfg.poll);
         let mut next_list = Instant::now();
+        // Until a fresh start has loaded the pipelines, every excerpt file
+        // would look like a leftover.
+        let fresh = self.shared.state.lock().unwrap().pipelines.is_empty();
+        let mut next_sweep = Instant::now() + Duration::from_secs(if fresh { SWEEP_SECS } else { 0 });
         loop {
+            if Instant::now() >= next_sweep {
+                self.sweep_excerpts();
+                next_sweep = Instant::now() + Duration::from_secs(SWEEP_SECS);
+            }
             if Instant::now() >= next_list {
                 match self.lists() {
                     Ok(()) => {
@@ -239,7 +300,9 @@ impl Poller {
             let task = {
                 let mut st = self.shared.state.lock().unwrap();
                 let task = st.next_task(time::now(), self.shared.cfg.refresh);
-                self.shared.backlog.store(st.backlog() + task.is_some() as usize, Ordering::Relaxed);
+                // Logs are an extra and do not count as detail still loading.
+                let detail = !matches!(task, None | Some(Task::Log { .. }));
+                self.shared.backlog.store(st.backlog() + detail as usize, Ordering::Relaxed);
                 task
             };
             match task {
@@ -405,8 +468,99 @@ impl Poller {
                 let (list, truncated) = self.failed_jobs(id)?;
                 shared.state.lock().unwrap().apply_jobs(parent, Some(id), list, truncated);
             }
+            Task::Log { job } => {
+                let have = match self.excerpt(job) {
+                    Ok(have) => have,
+                    Err(e @ Error::Http(429, _)) => return Err(e),
+                    Err(e) => {
+                        let tries = if self.log_failures.0 == job { self.log_failures.1 + 1 } else { 1 };
+                        self.log_failures = (job, tries);
+                        if tries < LOG_TRIES {
+                            return Err(e);
+                        }
+                        log(&format!("no log excerpt for job {job}: {e}"));
+                        false
+                    }
+                };
+                shared.state.lock().unwrap().set_excerpt(job, have);
+            }
         }
         Ok(())
+    }
+
+    /// Fetches the end of a failed job's log and writes the excerpt to the
+    /// site. Returns whether there is one now.
+    fn excerpt(&mut self, job: u64) -> Result<bool, Error> {
+        let shared = self.shared.clone();
+        let cfg = &shared.cfg;
+        let (name, stage, reason, stack) = match shared.state.lock().unwrap().failed_job(job) {
+            Some((j, stack)) => (j.name.clone(), j.stage.clone(), j.reason.clone(), stack.map(str::to_string)),
+            None => return Ok(false),
+        };
+        // An excerpt written by a previous run is as good as a new one.
+        let path = cfg.out_dir.join(render::excerpt_path(cfg, job));
+        if path.exists() {
+            return Ok(true);
+        }
+        std::thread::sleep(LOG_GAP.saturating_sub(self.last_log.elapsed()));
+        let result = self.client.log_tail(&shared, job);
+        self.last_log = Instant::now();
+        let Some((raw, partial)) = result? else {
+            return Ok(false);
+        };
+        let (kind, text) = excerpt::extract(&raw, partial, cfg.excerpt);
+        if text.is_empty() {
+            return Ok(false);
+        }
+        let place = match stack {
+            Some(stack) => format!("stack {stack}, stage {stage}"),
+            None => format!("stage {stage}"),
+        };
+        let reason = if reason.is_empty() { String::new() } else { format!(", {reason}") };
+        let what = match kind {
+            excerpt::Kind::Script => "end of the output of the job's script",
+            excerpt::Kind::Tail => "end of the log",
+        };
+        let body = format!(
+            "job {job} {name} ({place}{reason})\n{what}; full log: {}/{job}/raw\n\n{text}",
+            self.client.jobs
+        );
+        render::write(&path, &body)
+            .map_err(|e| Error::Other(format!("cannot write the excerpt: {e}")))?;
+        Ok(true)
+    }
+
+    /// Makes the excerpt files and the state agree: files of jobs that are no
+    /// longer listed as failed go, and so do records of files that are gone.
+    fn sweep_excerpts(&mut self) {
+        let cfg = &self.shared.cfg;
+        let on = cfg.excerpt > 0;
+        let dir = cfg.out_dir.join(&cfg.github_repo).join(render::EXCERPT_DIR);
+        let entries = std::fs::read_dir(dir).into_iter().flatten();
+        let files: Vec<(std::path::PathBuf, Option<u64>)> = entries
+            .flatten()
+            .map(|e| {
+                let name = e.file_name();
+                let id = name.to_str().and_then(|n| n.strip_suffix(".gz").unwrap_or(n).strip_suffix(".txt")?.parse().ok());
+                (e.path(), id)
+            })
+            .collect();
+        let on_disk: HashSet<u64> = files.iter().filter_map(|f| f.1).collect();
+        let failed = {
+            let mut st = self.shared.state.lock().unwrap();
+            let failed = st.failed_job_ids();
+            st.excerpts.retain(|id, have| on && failed.contains(id) && (!*have || on_disk.contains(id)));
+            failed
+        };
+        let mut removed = 0;
+        for (path, id) in files {
+            if !id.map_or(false, |id| on && failed.contains(&id)) {
+                removed += std::fs::remove_file(path).is_ok() as usize;
+            }
+        }
+        if removed > 0 {
+            log(&format!("removed {removed} log excerpt files that are no longer needed"));
+        }
     }
 
     /// Job counts of one pipeline and all its children, in a single request.

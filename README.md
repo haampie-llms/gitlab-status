@@ -24,6 +24,7 @@ host of this site leads to its CI status.
 | `/<owner>/<repo>/pull/<number>` (also `…/files`, `…/checks`) | newest pipeline of a pull request, its failed jobs, and earlier pipelines |
 | `/<owner>/<repo>/commit/<sha>`, `/<owner>/<repo>/pull/<number>/commits/<sha>` | the same for one commit: the PR head, or the merge commit CI ran on |
 | `/<owner>/<repo>/tree/<branch>` | the same for a branch that is not a pull request |
+| `/<owner>/<repo>/job/<id>.txt` | the end of a failed job's log, where the error usually is |
 | `/sync.txt` | one line: time of the last sync and what is still loading |
 | `/status.json` | the same with queue length, request and error counters |
 | `/llms.txt` | a description of the above for agents |
@@ -47,7 +48,8 @@ radiuss:
 stacks: 18 running, 1 pending
 older pipelines:
   1960182 failed, 2026-11-30 22:50 UTC, 10 failed jobs
-job log: https://gitlab.spack.io/spack/spack-packages/-/jobs/<id>/raw
+end of a job's log: /spack/spack-packages/job/<id>.txt
+full log: https://gitlab.spack.io/spack/spack-packages/-/jobs/<id>/raw
 ```
 
 The pages are plain HTML and CSS. They reload themselves once a minute and
@@ -71,13 +73,23 @@ requests and writes files.
    That gives the progress shown on the pages, and it tells which child
    pipelines have new failures, so failed jobs are only read again where the
    count changed.
-4. **Render.** Pages of the affected pull request are regenerated and written
+4. **Log excerpts.** When nothing else is waiting, the end of each failed
+   job's log is fetched once, at most one every two seconds: a range request
+   for the last 64 KB. The last lines of a log are usually not the error but
+   the output of `after_script` and the artifact upload, so the excerpt is the
+   end of the job's script, which the runner marks in the log: 4 KB of it,
+   with timestamps and color codes removed. Without that mark (the job died
+   before its script, or the log hit GitLab's size limit) it is the end of
+   the log.
+5. **Render.** Pages of the affected pull request are regenerated and written
    as `page.html` and `page.txt`, each with a `.gz` twin that nginx serves
    through `gzip_static`. Files are replaced atomically and only when their
    content changed.
 
 State is the last 7 days of pipelines in memory, with a snapshot file so that a
-restart continues where it stopped. Only failed jobs are stored, and no logs.
+restart continues where it stopped. Only failed jobs are stored. Logs are not,
+except for the excerpts, which are files on the site (about 1.5 KB compressed
+per failed job) and are deleted with their pipeline.
 
 Pull request branches are shown the way GitHub writes them, `owner:branch`, so
 people can search a page for their name. The mirrored branch name does not
@@ -102,7 +114,9 @@ failed jobs per week):
   and 48 child pipelines running, the daemon made 72 requests in five minutes,
   about one every four seconds: two list requests per poll, one count query per
   running pipeline every 5 minutes, and a few requests for each pipeline that
-  changed. A fresh start costs roughly 1,300 requests spread over ten minutes.
+  changed, and one for the log of each job that failed. A fresh start costs
+  roughly 1,300 requests spread over ten minutes, followed by the logs of the
+  week's failed jobs at one every two seconds.
   `REFRESH_SECS` and `POLL_SECS` set the pace; webhooks make most of the
   polling unnecessary.
 
@@ -164,6 +178,7 @@ reads.
 | `POLL_SECS` | 20 | interval between polls for changed pipelines |
 | `REFRESH_SECS` | 300 | how often running pipelines are looked at again |
 | `REQUEST_GAP_MS` | 100 | minimum pause between two GitLab requests |
+| `EXCERPT_BYTES` | 4096 | how much of the end of a failed job's log to keep and show; 0 for none |
 | `WEBHOOK_SECRET` | unset | enables the webhook receiver; the secret token configured in GitLab |
 | `WEBHOOK_LISTEN` | `127.0.0.1:8787` | address of the webhook receiver |
 
@@ -184,6 +199,10 @@ The pull request features rely on how Spack's CI is set up:
   `<stack>-build`.
 
 Other branches get a page under `/<owner>/<repo>/tree/<branch>`.
+
+Log excerpts are read from the address behind GitLab's "raw log" button, which
+needs no token when the project's job logs are public. For a private project
+there are no excerpts.
 
 ## License
 
