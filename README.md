@@ -20,7 +20,7 @@ this site's hostname takes you directly to its CI status.
 
 | URL | Description |
 | --- | --- |
-| `/` | Latest pipeline for every branch (running, finished in the last 24 hours, older), with job counts and failures, and the longest-running jobs of all running pipelines |
+| `/` | Latest pipeline for every branch (running, finished in the last 24 hours, older), with job counts and failures, the longest-running jobs of all running pipelines, and the jobs waiting for a runner by the tags they need |
 | `/<owner>/<repo>/pull/<number>` (also `…/files`, `…/checks`) | Latest pipeline for a pull request: failed jobs, active jobs while running, and earlier pipelines |
 | `/<owner>/<repo>/commit/<sha>`, `/<owner>/<repo>/pull/<number>/commits/<sha>` | Pipeline status for a specific commit (either the PR head or the CI merge commit) |
 | `/<owner>/<repo>/tree/<branch>` | Pipeline status for a non-PR branch |
@@ -78,6 +78,12 @@ a job may be stuck, not a finding. The earlier runs are at most nine, they are
 matched by package name only, so they can be builds of another version or with
 other variants, and a package needs three of them before either is shown.
 
+Below the longest-running jobs, the overview lists the **jobs waiting for a
+runner** by the tags they need a runner to have, with how long the first of
+them has been waiting, the longest wait first. That shows which kind of runner
+is the bottleneck: many jobs that were queued a minute ago are a burst, a few
+that have been waiting for an hour are a shortage.
+
 The site uses plain HTML and CSS with automatic light/dark mode and a 60-second
 meta refresh. The only JavaScript is a one-liner that fetches `/sync.txt` into
 the footer so the last-synced time stays up to date without rewriting every page
@@ -97,9 +103,11 @@ outbound HTTPS requests and writes static files to disk.
    query fetches job counts (total, finished, failed) across all child
    pipelines. This drives the progress display and detects new failures so
    failed jobs are only re-fetched when the failure count changes. The same
-   query returns currently running jobs (with start times) and pending jobs.
+   query returns currently running jobs (with start times) and pending jobs
+   (with the tags they need a runner to have).
    GitLab returns at most 100 of each per child pipeline, so if more than 100
-   jobs are running in a single stack, the longest-running one may not appear.
+   jobs are running in a single stack, the longest-running one may not appear,
+   and of more than 100 waiting jobs the tags of the others are not known.
    A job that was running at one check and is absent at the next has ended in
    between, which gives its run time to within the refresh interval without any
    further request. These run times say how long a job usually takes, which

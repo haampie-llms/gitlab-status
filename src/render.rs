@@ -564,6 +564,32 @@ fn longest_running_all(st: &State, max: usize) -> Vec<(&Pipeline, &str, &Running
     jobs
 }
 
+/// The jobs that wait for a runner in all running pipelines (superseded ones
+/// too, as in `busy_total`), by the tags they need a runner to have: the tags,
+/// the jobs, and how long the first of them has been waiting, the longest wait
+/// first. Each pipeline is read at its own time, as in `longest_running_all`.
+/// Also returns how many waiting jobs are not among them, as GitLab lists at
+/// most 100 of a stack.
+fn waiting_all(st: &State) -> (Vec<(&str, u32, i64)>, u32) {
+    let mut by_tags: BTreeMap<&str, (u32, i64)> = BTreeMap::new();
+    let mut unknown = 0;
+    for p in st.pipelines.values().filter(|p| !is_done(&p.status) && p.active_at > 0) {
+        for (_, active) in p.active() {
+            for w in &active.waiting {
+                let (jobs, wait) = by_tags.entry(&w.tags).or_default();
+                *jobs += w.jobs;
+                if w.since > 0 {
+                    *wait = (*wait).max(p.active_at - w.since);
+                }
+            }
+            unknown += active.pending.saturating_sub(active.waiting.iter().map(|w| w.jobs).sum());
+        }
+    }
+    let mut rows: Vec<(&str, u32, i64)> = by_tags.into_iter().map(|(tags, (jobs, wait))| (tags, jobs, wait)).collect();
+    rows.sort_by_key(|(tags, jobs, wait)| (std::cmp::Reverse(*wait), std::cmp::Reverse(*jobs), *tags));
+    (rows, unknown)
+}
+
 /// The Stack and Job cells of a row in a table of running jobs.
 fn running_cells(links: &Links, stack: &str, job: &Running) -> String {
     format!(
@@ -967,6 +993,9 @@ const SLOW: &str = "Longest-running jobs";
 const SLOW_ANCHOR: &str = "jobs";
 /// How many of them the plain-text overview lists.
 const SLOW_TEXT: usize = 5;
+/// The jobs that wait for a runner by the tags they need, listed under those.
+const WAITING: &str = "Jobs waiting for a runner";
+const WAITING_ANCHOR: &str = "waiting";
 
 /// The latest pipeline of every ref, newest first, split into `SECTIONS`.
 fn latest(st: &State, now: i64) -> [Vec<&Pipeline>; 3] {
@@ -994,6 +1023,7 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
     let sections = latest(st, now);
     // These belong to the running pipelines, so they are listed with them.
     let slow = if sections[0].is_empty() { Vec::new() } else { longest_running_all(st, MAX_RUNNING) };
+    let (waiting, unknown) = if sections[0].is_empty() { (Vec::new(), 0) } else { waiting_all(st) };
     let mut jump = String::new();
     for (i, rows) in sections.iter().enumerate().filter(|(_, rows)| !rows.is_empty()) {
         let _ = write!(
@@ -1006,6 +1036,9 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
         );
         if i == 0 && !slow.is_empty() {
             let _ = write!(jump, " · <a href=\"#{SLOW_ANCHOR}\">{SLOW}</a>");
+        }
+        if i == 0 && !waiting.is_empty() {
+            let _ = write!(jump, " · <a href=\"#{WAITING_ANCHOR}\">{WAITING}</a>");
         }
     }
     if !jump.is_empty() {
@@ -1112,6 +1145,32 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
                 );
             }
             out.push_str("</table>\n");
+        }
+        if running && !waiting.is_empty() {
+            // As wide as the tables above, and its two numbers as their two times.
+            let _ = write!(
+                out,
+                "<h3 id=\"{WAITING_ANCHOR}\">{WAITING}</h3>\n<table>\n\
+                 <colgroup><col class=\"status\"><col class=\"time\"><col></colgroup>\n\
+                 <tr><th title=\"How long the first of the jobs has been waiting\">Waiting for</th><th>Jobs</th>\
+                 <th title=\"The tags a runner needs to have to pick the jobs up\">Runner tags</th></tr>\n"
+            );
+            for (tags, jobs, wait) in &waiting {
+                let tags = match tags {
+                    &"" => "<span class=\"other\">none</span>".to_string(),
+                    tags => format!("<code>{}</code>", Esc(tags)),
+                };
+                let wait = if *wait > 0 { took(*wait) } else { String::new() };
+                let _ = write!(out, "<tr><td class=\"num\">{wait}</td><td class=\"num\">{jobs}</td><td>{tags}</td></tr>\n");
+            }
+            out.push_str("</table>\n");
+            if unknown > 0 {
+                let _ = write!(
+                    out,
+                    "<p class=\"sub\">The tags of {} are not known.</p>\n",
+                    plural(unknown as usize, "more waiting job")
+                );
+            }
         }
     }
     if st.pipelines.is_empty() {
@@ -1541,6 +1600,20 @@ fn index_text(st: &State, cfg: &Config, now: i64) -> String {
             }
             out.push('\n');
         }
+        let (waiting, unknown) = if *title == SECTIONS[0] { waiting_all(st) } else { (Vec::new(), 0) };
+        if !waiting.is_empty() {
+            let _ = write!(out, "\n{}, by the tags of the runner they need:\n", WAITING.to_lowercase());
+        }
+        for (tags, jobs, wait) in &waiting {
+            let _ = write!(out, "{}", plural(*jobs as usize, "job"));
+            if *wait > 0 {
+                let _ = write!(out, ", longest for {}", took(*wait));
+            }
+            let _ = write!(out, ": {}\n", if tags.is_empty() { "no tags" } else { tags });
+        }
+        if !waiting.is_empty() && unknown > 0 {
+            let _ = write!(out, "{}: tags not known\n", plural(unknown as usize, "more job"));
+        }
     }
     out
 }
@@ -1557,8 +1630,8 @@ fn llms_txt(cfg: &Config) -> String {
          while it runs also its longest-running jobs and how many wait for a runner\n\
          - /{repo}/commit/<40-character sha>: the same for a commit (PR head or CI merge commit)\n\
          - /{repo}/tree/<branch>: the same for a branch such as develop\n\
-         - /: latest pipeline of every branch, one line each, and the longest-running jobs of all running \
-         pipelines\n\
+         - /: latest pipeline of every branch, one line each, the longest-running jobs of all running \
+         pipelines, and the jobs waiting for a runner by the tags that runner needs to have\n\
          - /sync.txt: time of the last sync with GitLab, one line (/status.json has more)\n\n\
          Failed job lines start with the GitLab job id. \"also fails in\" names other branches and pull \
          requests whose latest pipeline fails the same job, so the pull request probably did not break it. \
@@ -1875,7 +1948,7 @@ mod tests {
 
     /// Test fixture with an active pipeline and a job failing on multiple refs.
     fn busy_state() -> State {
-        use crate::state::Bridge;
+        use crate::state::{Bridge, Waiting};
         let mut st = state();
         let zlib = |id| Job {
             id,
@@ -1899,6 +1972,10 @@ mod tests {
                     partial: true,
                     pending: 7,
                     pending_since: at - 1563,
+                    waiting: vec![
+                        Waiting { tags: "aarch64 medium spack".into(), jobs: 2, since: at - 300 },
+                        Waiting { tags: "medium spack x86_64_v3".into(), jobs: 4, since: at - 1563 },
+                    ],
                 },
             )],
         );
@@ -1967,6 +2044,7 @@ mod tests {
 
     #[test]
     fn running_jobs() {
+        use crate::state::Waiting;
         let (cfg, mut st) = (cfg(), busy_state());
         let pr9 = |st: &State| ref_page(st, &cfg, &Elsewhere::new(st), "pr9_wip", &[&st.pipelines[&13]]);
         let page = pr9(&st);
@@ -2037,12 +2115,25 @@ mod tests {
              <td title=\"\"></td><td title=\"e4s-generate\">"
         ));
         assert!(html.contains(">1m 15s</td><td class=\"num\"></td><td class=\"num\"><a href=\"/org/repo/pull/9\">#9</a></td>"));
-        assert!(html.contains("<code>root@6.36 /x HEP</code></a></td></tr>\n</table>\n<h2 id=\"recent\">"));
+        // Under those, the jobs that wait for a runner by the tags it needs, the longest wait first.
+        assert!(html.contains("· <a href=\"#jobs\">Longest-running jobs</a> · <a href=\"#waiting\">Jobs waiting for a runner</a> · "));
+        assert!(html.contains(
+            "<code>root@6.36 /x HEP</code></a></td></tr>\n</table>\n<h3 id=\"waiting\">Jobs waiting for a runner</h3>\n<table>\n\
+             <colgroup><col class=\"status\"><col class=\"time\"><col></colgroup>\n\
+             <tr><th title=\"How long the first of the jobs has been waiting\">Waiting for</th><th>Jobs</th>\
+             <th title=\"The tags a runner needs to have to pick the jobs up\">Runner tags</th></tr>\n\
+             <tr><td class=\"num\">26m 3s</td><td class=\"num\">4</td><td><code>medium spack x86_64_v3</code></td></tr>\n\
+             <tr><td class=\"num\">5m 0s</td><td class=\"num\">2</td><td><code>aarch64 medium spack</code></td></tr>\n\
+             </table>\n<p class=\"sub\">The tags of 1 more waiting job are not known.</p>\n<h2 id=\"recent\">"
+        ));
         let pipelines = &html[html.find("<colgroup>").unwrap()..];
         assert!(pipelines.starts_with("<colgroup><col class=\"status\"><col class=\"pr\"><col><col class=\"progress\">"));
         assert!(index_text(&st, &cfg, 1796081600).contains(
             "\ndevelop: running\n\nlongest-running jobs:\n#9 hep: 301 llvm@21.1.0 /abcdefg HEP, 2h 14m\n\
              develop parent pipeline: 401 e4s-generate, 10m 0s\n#9 hep: 302 root@6.36 /x HEP, 1m 15s\n\
+             \njobs waiting for a runner, by the tags of the runner they need:\n\
+             4 jobs, longest for 26m 3s: medium spack x86_64_v3\n2 jobs, longest for 5m 0s: aarch64 medium spack\n\
+             1 more job: tags not known\n\
              \nfinished in the last 24 hours:\n"
         ));
         st.apply_active(11, 1796081500, Active::default(), vec![]);
@@ -2099,15 +2190,21 @@ mod tests {
         assert!(pr9_text(&st).contains("HEP, 2h 14m (usually 1h 6m)\n"));
 
         // Nothing running, some waiting: the pipeline is held up by runners.
-        let waiting = Active { pending: 3, ..Active::default() };
+        let none = Waiting { tags: String::new(), jobs: 3, since: 0 };
+        let waiting = Active { pending: 3, waiting: vec![none], ..Active::default() };
         st.apply_active(13, 1796081207, Active::default(), vec![(31, waiting)]);
         let page = pr9(&st);
         assert!(page.contains("UTC: no job running, 3 <abbr title=") && page.contains("</abbr>.</p>\n<h2>Stacks</h2>"));
+        // Jobs that need no tag are listed as such, and all are, so nothing is said of others.
+        let row = "<tr><td class=\"num\"></td><td class=\"num\">3</td><td><span class=\"other\">none</span></td></tr>\n</table>\n<h2 ";
+        assert!(index(&st, &cfg, 1796081600).contains(row));
+        assert!(index_text(&st, &cfg, 1796081600).contains("need:\n3 jobs: no tags\n\nfinished"));
         st.apply_active(13, 1796081207, Active::default(), vec![(31, Active::default())]);
         assert!(pr9(&st).contains("UTC: no job running or waiting for a runner.</p>"));
         let html = index(&st, &cfg, 1796081600);
         assert!(html.contains(">In total: no job running or waiting for a runner.</p>"));
         assert!(!html.contains("Longest-running") && !index_text(&st, &cfg, 1796081600).contains("longest-running"));
+        assert!(!html.contains("Jobs waiting") && !index_text(&st, &cfg, 1796081600).contains("jobs waiting"));
 
         // Finished pipelines do not show running-job sections or columns.
         let finished: Vec<&Pipeline> = st.pipelines.values().rev().filter(|p| p.ref_ == "pr7_feat/x").collect();

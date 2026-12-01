@@ -26,6 +26,16 @@ pub struct Running {
     pub started: i64,
 }
 
+/// The jobs of a pipeline that wait for a runner with one set of tags.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Waiting {
+    /// The tags a runner needs to have, sorted, with a space in between.
+    pub tags: String,
+    pub jobs: u32,
+    /// When the first of them was queued (0 if unknown).
+    pub since: i64,
+}
+
 /// Snapshot of a pipeline's running and pending jobs as of `Pipeline::active_at`.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Active {
@@ -40,6 +50,10 @@ pub struct Active {
     /// Count of pending jobs and the earliest queued timestamp (0 if unknown).
     pub pending: u32,
     pub pending_since: i64,
+    /// The pending jobs GitLab listed, by the tags they need, in the order of
+    /// the tags. Those are not all of `pending` if the list is cut off.
+    #[serde(default)]
+    pub waiting: Vec<Waiting>,
 }
 
 impl Active {
@@ -1142,6 +1156,7 @@ mod tests {
             partial: false,
             pending: 2,
             pending_since: 140,
+            waiting: vec![Waiting { tags: "medium x86_64".into(), jobs: 2, since: 140 }],
         };
         s.dirty_refs.clear();
         s.apply_active(10, 200, Active::default(), vec![(11, busy.clone()), (99, busy.clone())]);
