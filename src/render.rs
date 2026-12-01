@@ -201,6 +201,17 @@ fn when_short(t: i64) -> String {
     format!("{} {}", &iso[5..10], &iso[11..16])
 }
 
+/// How long ago, in one unit: `now`, `12m ago`, `23h ago`, `3d ago`. Rounded
+/// down, so anything within the last 24 hours is in hours at most.
+fn ago(secs: i64) -> String {
+    match secs {
+        s if s < 60 => "now".to_string(),
+        s if s < 3600 => format!("{}m ago", s / 60),
+        s if s < 86400 => format!("{}h ago", s / 3600),
+        s => format!("{}d ago", s / 86400),
+    }
+}
+
 /// As many names as fit in `max` characters, then `+N`.
 fn clip_list(names: &[&str], max: usize) -> String {
     let mut out = String::new();
@@ -269,7 +280,7 @@ p.sub { color: var(--dim); }
 tr:hover td { background: var(--hover); }
 col.status { width: 7em; } col.pr { width: 5em; } col.progress { width: 9.5em; }
 col.jobs { width: 5.5em; } col.count { width: 7em; }
-col.stacks { width: 11em; } col.time { width: 9em; } col.id { width: 6em; }
+col.stacks { width: 11em; } col.time { width: 6em; } col.id { width: 6em; }
 col.stack { width: 17em; } col.stage { width: 10.5em; } col.reason { width: 17em; }
 col.log { width: 8em; } col.also { width: 13em; }
 footer { margin-top: 3em; padding-top: 0.8em; border-top: 1px solid var(--line);
@@ -927,7 +938,7 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
              <colgroup><col class=\"status\"><col class=\"pr\"><col>{}<col class=\"jobs\"><col class=\"count\">\
              <col class=\"stacks\"><col class=\"time\"><col class=\"id\"></colgroup>\n\
              <tr><th>Status</th><th>PR</th><th>Branch</th>{}<th>Jobs</th><th>Failed jobs</th>\
-             <th>Failed stacks</th><th>Changed (UTC)</th><th>Pipeline</th></tr>\n",
+             <th>Failed stacks</th><th>Changed</th><th>Pipeline</th></tr>\n",
             ANCHORS[section],
             SECTIONS[section],
             rows.len(),
@@ -997,11 +1008,12 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
             let _ = write!(
                 out,
                 "</td>{progress}{jobs}<td class=\"num\">{}</td><td title=\"{}\">{}</td>\
-                 <td>{}</td><td><a href=\"{}\">{}</a></td></tr>\n",
+                 <td title=\"{}\">{}</td><td><a href=\"{}\">{}</a></td></tr>\n",
                 count,
                 Esc(&stacks.join(", ")),
                 Esc(&clip_list(&stacks, 22)),
-                when_short(p.updated),
+                when(p.updated),
+                ago(now - p.updated),
                 Esc(&links.pipeline(p.id)),
                 p.id,
             );
@@ -1508,9 +1520,9 @@ pub fn pass(shared: &Shared, site: &mut Site) {
             }
             site.elsewhere = views;
         }
-        // The overview's sections depend on the time of day, so it is also
-        // refreshed when nothing changed for a while.
-        if !dirty.is_empty() || site.first_pass || now - site.index_at >= 600 {
+        // The overview says how long ago things changed, to the minute, so
+        // it is also refreshed when nothing changed.
+        if !dirty.is_empty() || site.first_pass || now - site.index_at >= 60 {
             site.index_at = now;
             files.push(("index.html".into(), index(st, cfg, now)));
             files.push(("index.txt".into(), index_text(st, cfg, now)));
@@ -1605,6 +1617,8 @@ mod tests {
         assert_eq!(short_name("e4s-generate"), "e4s-generate");
         assert_eq!(short_name("a /short b"), "a /short b");
         assert_eq!(when_short(1796081207), "11-30 23:26");
+        assert_eq!([ago(59), ago(60), ago(3599), ago(3600)], ["now", "1m ago", "59m ago", "1h ago"]);
+        assert_eq!([ago(86399), ago(86400), ago(6 * 86400 + 80000)], ["23h ago", "1d ago", "6d ago"]);
         assert_eq!(clip_list(&["e4s", "hep"], 40), "e4s, hep");
         assert_eq!(clip_list(&["developer-tools-x86_64_v3-linux-gnu", "e4s-oneapi", "hep"], 40), "developer-tools-x86_64_v3-linux-gnu, +2");
         assert_eq!(clip_list(&[], 40), "");
@@ -1904,7 +1918,8 @@ mod tests {
             "<tr><td class=\"failed\">✗ failed</td>\
              <td class=\"num\"><a href=\"/org/repo/pull/7\">#7</a></td>\
              <td title=\"alice:feat/x\"><a href=\"/org/repo/pull/7\"><code>alice:feat/x</code></a></td>\
-             <td class=\"num\">42</td><td class=\"num\">2</td><td title=\"e4s\">e4s</td><td>11-30 23:31</td>"
+             <td class=\"num\">42</td><td class=\"num\">2</td><td title=\"e4s\">e4s</td>\
+             <td title=\"2026-11-30 23:31 UTC\">1m ago</td>"
         ));
         assert!(html.contains(
             "<td class=\"running\" title=\"running, no failures so far\">● passing</td><td class=\"num\"></td>\
