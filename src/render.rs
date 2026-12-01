@@ -866,6 +866,21 @@ fn commit_page(st: &State, cfg: &Config, sha: &str, pipes: &[&Pipeline]) -> Stri
     out
 }
 
+/// What a request for a log excerpt that is not there gets. That is not the
+/// same as "no such job": excerpts follow the jobs with some delay.
+fn no_excerpt(cfg: &Config) -> String {
+    let full = format!("{}/{}/-/jobs/<id>/raw", cfg.gitlab_url, cfg.project);
+    if cfg.excerpt == 0 {
+        return format!("log excerpts are turned off on this site; full log of a job: {full}\n");
+    }
+    format!(
+        "no log excerpt for this job id (yet). Excerpts exist for failed jobs of the last {} days and are fetched \
+         shortly after a job failed, or within the hour after this service restarted: try again in a few \
+         minutes. Full log of a job: {full}\n",
+        cfg.retention / 86400
+    )
+}
+
 fn not_found(cfg: &Config) -> String {
     let mut out = String::new();
     page_start(&mut out, "No pipeline found", None, None);
@@ -962,7 +977,7 @@ fn plural(n: usize, what: &str) -> String {
 }
 
 /// Returns whether any job was listed.
-fn pipeline_text(out: &mut String, p: &Pipeline) -> bool {
+fn pipeline_text(out: &mut String, st: &State, cfg: &Config, p: &Pipeline) -> bool {
     let short = |sha: &str| sha.get(..10).unwrap_or(sha).to_string();
     let _ = write!(out, "pipeline {} {}", p.id, p.status);
     if let (true, Some((done, total))) = (!is_done(&p.status), p.jobs_progress()) {
@@ -1007,6 +1022,14 @@ fn pipeline_text(out: &mut String, p: &Pipeline) -> bool {
                 if !j.reason.is_empty() && j.reason != "script_failure" {
                     let _ = write!(out, " [{}]", j.reason);
                 }
+                // Excerpts arrive a little after the job; say so rather than
+                // let a reader run into a missing page.
+                out.push_str(match st.excerpts.get(&j.id) {
+                    _ if cfg.excerpt == 0 => "",
+                    Some(true) => "",
+                    Some(false) => " (no log excerpt)",
+                    None => " (log excerpt not fetched yet)",
+                });
                 out.push('\n');
             }
         }
@@ -1033,9 +1056,9 @@ fn pipeline_text(out: &mut String, p: &Pipeline) -> bool {
 }
 
 /// The newest pipeline in full, the superseded ones as one line each.
-fn pipelines_text(out: &mut String, cfg: &Config, pipes: &[&Pipeline]) {
+fn pipelines_text(out: &mut String, st: &State, cfg: &Config, pipes: &[&Pipeline]) {
     let Some(newest) = pipes.first() else { return };
-    let listed = pipeline_text(out, newest);
+    let listed = pipeline_text(out, st, cfg, newest);
     if pipes.len() > 1 {
         out.push_str("older pipelines:\n");
         for p in pipes.iter().skip(1).take(10) {
@@ -1075,7 +1098,7 @@ fn ref_text(st: &State, cfg: &Config, ref_: &str, pipes: &[&Pipeline]) -> String
             let _ = write!(out, "{} branch {ref_} GitLab CI\n", cfg.github_repo);
         }
     }
-    pipelines_text(&mut out, cfg, pipes);
+    pipelines_text(&mut out, st, cfg, pipes);
     out
 }
 
@@ -1090,7 +1113,7 @@ fn commit_text(st: &State, cfg: &Config, sha: &str, pipes: &[&Pipeline]) -> Stri
         .collect();
     let refs: Vec<String> = refs.into_iter().collect();
     let _ = write!(out, "{} commit {sha}, {} GitLab CI\n", cfg.github_repo, refs.join(", "));
-    pipelines_text(&mut out, cfg, pipes);
+    pipelines_text(&mut out, st, cfg, pipes);
     out
 }
 
@@ -1152,7 +1175,8 @@ fn llms_txt(cfg: &Config) -> String {
          {url}/{project}/-/jobs/<id>/raw\n",
         excerpt = if cfg.excerpt > 0 {
             format!(
-                "The end of a failed job's log, where the error usually is (about {} KB): /{repo}/{EXCERPT_DIR}/<id>.txt\n",
+                "The end of a failed job's log, where the error usually is (about {} KB, text only): \
+                 /{repo}/{EXCERPT_DIR}/<id>.txt\n",
                 cfg.excerpt.div_ceil(1024),
                 repo = cfg.github_repo
             )
@@ -1275,6 +1299,7 @@ pub fn pass(shared: &Shared, site: &mut Site) {
         files.push(("404.html".into(), not_found(cfg)));
         let days = cfg.retention / 86400;
         files.push(("404.txt".into(), format!("no GitLab CI pipeline for this URL in the last {days} days\n")));
+        files.push(("404-job.txt".into(), no_excerpt(cfg)));
         files.push(("llms.txt".into(), llms_txt(cfg)));
     }
     files.push(("sync.txt".into(), sync_line(shared)));
@@ -1409,7 +1434,8 @@ mod tests {
 
     #[test]
     fn text_pages() {
-        let (cfg, st) = (cfg(), state());
+        let (cfg, mut st) = (cfg(), state());
+        st.set_excerpt(102, false);
         let pipes: Vec<&Pipeline> = st.pipelines.values().rev().filter(|p| p.ref_ == "pr7_feat/x").collect();
         assert_eq!(
             ref_text(&st, &cfg, "pr7_feat/x", &pipes),
@@ -1418,8 +1444,8 @@ mod tests {
              created 2026-11-30 23:26 UTC, last change 2026-11-30 23:31 UTC, took 5m 12s\n\
              2 failed jobs:\n\
              e4s:\n\
-             \x20 102 hdf5@1.14 /abcdefg E4S [runner_system_failure]\n\
-             \x20 101 zlib@1.3 /5ksylb6 E4S\n\
+             \x20 102 hdf5@1.14 /abcdefg E4S [runner_system_failure] (no log excerpt)\n\
+             \x20 101 zlib@1.3 /5ksylb6 E4S (log excerpt not fetched yet)\n\
              1 more failed job allowed to fail, not listed\n\
              stacks: 1 failed (e4s), 1 success, 1 skipped\n\
              older pipelines:\n\

@@ -7,8 +7,21 @@
 //! otherwise (the job died before or without a script, or the log was cut off
 //! at GitLab's size limit).
 
-/// Longer lines (compiler command lines, mostly) are cut to this many characters.
+/// Longer lines (compiler and linker command lines, mostly) are cut to this
+/// many characters, from the middle: what a line is about is at its start, and
+/// what went wrong at its end.
 const LINE_MAX: usize = 400;
+const LINE_HEAD: usize = 150;
+
+/// Spack pads install paths in CI with repetitions of this directory name,
+/// which makes every path in a build log some 250 characters longer.
+const PADDING: &str = "__spack_path_placeholder__";
+
+/// Spack's CI ends every failed build job with the same instructions for
+/// reproducing it; they say nothing about this failure.
+const BOILERPLATE: (&str, &str) = ("To reproduce this build locally, run:", "... then follow the printed instructions.");
+/// And a warning per log file it could not save, for the same reason.
+const BOILERPLATE_LINE: &str = "==> Warning: Unable to copy files";
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Kind {
@@ -32,10 +45,11 @@ pub fn extract(raw: &[u8], partial: bool, limit: usize) -> (Kind, String) {
         Some(at) => (Kind::Script, &text[..text[..at].rfind('\n').map_or(0, |i| i + 1)]),
         None => (Kind::Tail, text),
     };
+    let mut all: Vec<String> = text.split('\n').map(clean).collect();
+    drop_boilerplate(&mut all);
     let mut lines: Vec<String> = Vec::new();
     let mut size = 0;
-    for line in text.rsplit('\n') {
-        let line = clean(line);
+    for line in all.into_iter().rev() {
         // No blank lines at the end, and never two in a row.
         if line.is_empty() && lines.last().map_or(true, |l| l.is_empty()) {
             continue;
@@ -93,11 +107,45 @@ fn clean(line: &str) -> String {
             c => out.push(c),
         }
     }
-    let out = strip_markers(&out);
+    let out = collapse_padding(&strip_markers(&out));
     let out = out.trim_end();
-    match out.char_indices().nth(LINE_MAX) {
-        Some((at, _)) => format!("{} […]", &out[..at]),
-        None => out.to_string(),
+    let length = out.chars().count();
+    if length <= LINE_MAX {
+        return out.to_string();
+    }
+    let at = |n: usize| out.char_indices().nth(n).map_or(out.len(), |(i, _)| i);
+    format!("{} […] {}", &out[..at(LINE_HEAD)], &out[at(length - (LINE_MAX - LINE_HEAD))..])
+}
+
+/// `/spack/__spack_path_placeholder__/__spack_path_placeh/linux/zlib` ->
+/// `/spack/[padding]/linux/zlib`. The last repetition is usually cut short.
+fn collapse_padding(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(PADDING) {
+        out.push_str(&rest[..at]);
+        out.push_str("[padding]");
+        rest = &rest[at + PADDING.len()..];
+        while let Some(next) = rest.strip_prefix('/') {
+            let part = &next[..next.find(|c| !is_name(c)).unwrap_or(next.len())];
+            if part.is_empty() || !PADDING.starts_with(part) {
+                break;
+            }
+            rest = &next[part.len()..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn drop_boilerplate(lines: &mut Vec<String>) {
+    lines.retain(|l| !l.starts_with(BOILERPLATE_LINE));
+    while let Some(from) = lines.iter().position(|l| l == BOILERPLATE.0) {
+        // Only as a block: if its end is not near, leave the rest alone.
+        let Some(len) = lines[from..].iter().take(15).position(|l| l == BOILERPLATE.1) else {
+            break;
+        };
+        lines.drain(from..=from + len);
     }
 }
 
@@ -220,7 +268,42 @@ mod tests {
         assert_eq!(clean("2026-12-01T05:15:31.663108Z 00O"), "");
         assert_eq!(clean("2026-12-01 is a date, section_end: none"), "2026-12-01 is a date, section_end: none");
         assert_eq!(clean("a section_start:12:get_sources[collapsed=true] b section_end:13:get_sources"), "a  b");
-        let long = "é".repeat(LINE_MAX + 50);
-        assert_eq!(clean(&long), format!("{} […]", "é".repeat(LINE_MAX)));
+        let long = format!("{}{}{}", "é".repeat(200), "x".repeat(100), "ü".repeat(250));
+        assert_eq!(clean(&long), format!("{} […] {}", "é".repeat(LINE_HEAD), "ü".repeat(LINE_MAX - LINE_HEAD)));
+    }
+
+    #[test]
+    fn spack_noise() {
+        // Padded paths would otherwise push the error off the end of the line.
+        let pad = format!("/home/software/spack{}/__spack_path_placeh/linux-x86_64_v3", "/__spack_path_placeholder__".repeat(8));
+        let line = format!("ld: {pad}/libx11-1.8.13/lib/libX11.so: undefined reference to `_XlcGenericLoader'");
+        assert_eq!(
+            clean(&line),
+            "ld: /home/software/spack/[padding]/linux-x86_64_v3/libx11-1.8.13/lib/libX11.so: \
+             undefined reference to `_XlcGenericLoader'"
+        );
+        assert_eq!(clean("a/__spack_path_placeholder__/b __spack_path_placeholder__"), "a/[padding]/b [padding]");
+        assert_eq!(clean("x/__spack_path_placeholder__/__spack_path"), "x/[padding]");
+
+        let log = "make: *** [Makefile:5: all] Error 2\n\
+                   ==> Error: The following packages failed to install:\n\
+                   ==> Warning: Unable to copy files (/tmp/a.gz) to artifacts /b due to exception: gone\n\
+                   ==> Warning: Unable to run stand-alone tests due to unsuccessful installation\n\
+                   \n\
+                   To reproduce this build locally, run:\n\
+                   \n\
+                   \x20   spack ci reproduce-build https://gitlab.example/api/v4/projects/1/jobs/2/artifacts\n\
+                   \n\
+                   ... then follow the printed instructions.\n\
+                   \n";
+        assert_eq!(
+            extract(log.as_bytes(), false, 4096).1,
+            "make: *** [Makefile:5: all] Error 2\n\
+             ==> Error: The following packages failed to install:\n\
+             ==> Warning: Unable to run stand-alone tests due to unsuccessful installation\n"
+        );
+        // A block that does not end is not a block.
+        let open = "To reproduce this build locally, run:\nsomething else\n";
+        assert_eq!(extract(open.as_bytes(), false, 4096).1, open);
     }
 }

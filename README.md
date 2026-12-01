@@ -24,7 +24,7 @@ host of this site leads to its CI status.
 | `/<owner>/<repo>/pull/<number>` (also `…/files`, `…/checks`) | newest pipeline of a pull request, its failed jobs, and earlier pipelines |
 | `/<owner>/<repo>/commit/<sha>`, `/<owner>/<repo>/pull/<number>/commits/<sha>` | the same for one commit: the PR head, or the merge commit CI ran on |
 | `/<owner>/<repo>/tree/<branch>` | the same for a branch that is not a pull request |
-| `/<owner>/<repo>/job/<id>.txt` | the end of a failed job's log, where the error usually is |
+| `/<owner>/<repo>/job/<id>` (also `….txt`) | the end of a failed job's log, where the error usually is; text only |
 | `/sync.txt` | one line: time of the last sync and what is still loading |
 | `/status.json` | the same with queue length, request and error counters |
 | `/llms.txt` | a description of the above for agents |
@@ -78,7 +78,9 @@ requests and writes files.
    for the last 64 KB. The last lines of a log are usually not the error but
    the output of `after_script` and the artifact upload, so the excerpt is the
    end of the job's script, which the runner marks in the log: 4 KB of it,
-   with timestamps and color codes removed. Without that mark (the job died
+   with timestamps and color codes removed, long lines cut in the middle, and
+   two things specific to Spack's CI taken out: the padding in install paths
+   and the instructions for reproducing a build. Without that mark (the job died
    before its script, or the log hit GitLab's size limit) it is the end of
    the log.
 5. **Render.** Pages of the affected pull request are regenerated and written
