@@ -15,10 +15,10 @@ pub struct Job {
     pub reason: String,
 }
 
-/// Running jobs kept per pipeline: the ones that have been running longest.
+/// Maximum number of longest-running jobs kept per pipeline.
 pub const MAX_RUNNING: usize = 10;
 
-/// A job that was running when its pipeline was last looked at.
+/// A job that was running when its pipeline was last checked.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Running {
     pub id: u64,
@@ -26,15 +26,14 @@ pub struct Running {
     pub started: i64,
 }
 
-/// What one pipeline is busy with: its running jobs and the ones waiting for
-/// a runner. A snapshot, as old as `Pipeline::active_at` of the parent says.
+/// Snapshot of a pipeline's running and pending jobs as of `Pipeline::active_at`.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Active {
     /// At most `MAX_RUNNING` jobs, longest-running first.
     pub running: Vec<Running>,
     /// All running jobs, listed or not.
     pub running_total: u32,
-    /// Jobs waiting for a runner, and since when the first of them does.
+    /// Count of pending jobs and the earliest queued timestamp (0 if unknown).
     pub pending: u32,
     pub pending_since: i64,
 }
@@ -112,14 +111,14 @@ pub struct Pipeline {
     /// Running and waiting jobs of the parent itself (generate jobs).
     #[serde(default)]
     pub active: Active,
-    /// When `active` here and in the children was read; 0 if never.
+    /// Timestamp when `active` was last fetched for this pipeline and its children (0 if never).
     #[serde(default)]
     pub active_at: i64,
 }
 
 impl Pipeline {
-    /// Stacks whose child pipeline does not exist yet although it will: until
-    /// they start, the job total is only a lower bound.
+    /// Count of non-final stacks whose child pipeline has not started yet.
+    /// While non-zero, the reported total job count is only a lower bound.
     pub fn unstarted(&self) -> usize {
         self.stacks.iter().filter(|s| s.child.is_none() && !is_final(&s.status)).count()
     }
@@ -131,8 +130,8 @@ impl Pipeline {
         (total > 0).then(|| (children().map(|c| c.jobs_done).sum(), total))
     }
 
-    /// What still has a failed-jobs request outstanding: "the parent pipeline"
-    /// and/or stack names. Until those arrive the failed list is incomplete.
+    /// Names of scopes ("the parent pipeline" and/or stack names) with pending
+    /// failed-jobs requests.
     pub fn loading(&self) -> Vec<&str> {
         let mut out = Vec::new();
         if self.jobs_dirty {
@@ -146,8 +145,8 @@ impl Pipeline {
         out
     }
 
-    /// The parent's and the children's `active`, with the stack each belongs
-    /// to ("" for the parent). Empty unless the pipeline is still going.
+    /// Non-empty `Active` snapshots for the parent (`""`) and each child stack.
+    /// Returns empty once the pipeline has finished.
     pub fn active(&self) -> Vec<(&str, &Active)> {
         if self.active_at == 0 || is_final(&self.status) {
             return Vec::new();
@@ -210,26 +209,23 @@ pub struct State {
     /// Watermarks (GitLab `updated_at`) for the two incremental list polls.
     pub wm_parents: i64,
     pub wm_children: i64,
-    /// The request being made right now. Its flags are already cleared, so a
-    /// snapshot taken meanwhile needs this to queue it again after a restart.
+    /// Currently executing task. Persisted in snapshots so an interrupted task
+    /// is requeued after a restart (its dirty flags were already cleared).
     pub inflight: Option<Task>,
-    /// When the last job-count request for an already finished pipeline was
-    /// handed out; those are a nicety and only trickle.
+    /// Timestamp of the last low-priority job-count backfill for finished pipelines.
     #[serde(skip)]
     pub trickled: i64,
-    /// GitHub's `owner:branch` of each mirrored PR, by number. An empty string
-    /// means it was looked up and there is none.
+    /// Cached GitHub `owner:branch` labels by PR number (empty string = not found).
     #[serde(default)]
     pub labels: BTreeMap<u64, String>,
-    /// Failed jobs whose log was looked at: true if an excerpt of it was
-    /// written to the site, false if there is none to be had.
+    /// Failed job IDs already processed for log excerpts (`true` = excerpt written,
+    /// `false` = unavailable).
     #[serde(default)]
     pub excerpts: BTreeMap<u64, bool>,
-    /// Failed jobs whose log could not be read yet: when to try again, and
-    /// how often that has happened.
+    /// Retry schedule `(next_retry_at, attempt_count)` for unarchived job logs.
     #[serde(default)]
     pub excerpt_retry: BTreeMap<u64, (i64, u8)>,
-    /// Whether log excerpts are wanted at all.
+    /// Whether log excerpt fetching is enabled.
     #[serde(skip)]
     pub want_excerpts: bool,
     #[serde(skip)]
@@ -242,8 +238,7 @@ pub struct State {
     pub version: u64,
 }
 
-/// A log that cannot be read yet is tried again after this many seconds, then
-/// after twice as long each time: seven tries cover 21 hours.
+/// Initial retry delay for unarchived logs; doubles on each retry (7 retries ≈ 21 hours).
 const EXCERPT_RETRY_SECS: i64 = 600;
 const EXCERPT_RETRIES: u8 = 7;
 
@@ -312,8 +307,7 @@ fn set_parent_status(p: &mut Pipeline, status: &str) {
 impl State {
     /// Call after deserializing a snapshot.
     pub fn reindex(&mut self) {
-        // A restart gives jobs without an excerpt another chance: the reason
-        // may have been a passing one, or ours.
+        // Retry previously failed excerpt lookups on restart in case the failure was transient.
         self.excerpts.retain(|_, have| *have);
         self.excerpt_retry.clear();
         if let Some(task) = self.inflight.take() {
@@ -419,8 +413,8 @@ impl State {
         true
     }
 
-    /// A child pipeline as seen by the list poll. An unknown child means some
-    /// parent grew a new downstream pipeline, so its trigger jobs are re-read.
+    /// Updates state from a child pipeline list entry. If the child is unknown,
+    /// marks matching parent pipelines to re-fetch their trigger jobs.
     pub fn apply_child(&mut self, a: Info) -> bool {
         if let Some((c, ref_)) = self.child_mut(a.id) {
             if a.updated <= c.updated && a.status == c.status {
@@ -582,10 +576,9 @@ impl State {
         self.touch(&ref_);
     }
 
-    /// Job counts: failed jobs of the parent itself, and (child, all, finished,
-    /// failed) for its children. One request covers all of them, so this also
-    /// serves as the cheap check for "did anything new fail": failed jobs are
-    /// only re-read where the count no longer matches the list we hold.
+    /// Applies GraphQL job counts for the parent and its children. Also marks
+    /// failed-job lists dirty wherever the reported failure count differs from
+    /// what we have cached.
     pub fn apply_counts(&mut self, parent: u64, own_failed: u32, counts: Vec<(u64, u32, u32, u32)>) {
         let Some(p) = self.pipelines.get_mut(&parent) else {
             return;
@@ -612,8 +605,7 @@ impl State {
         }
     }
 
-    /// What the pipeline is busy with as of `at`: the parent's own jobs and
-    /// those of its children, from the same request as the job counts.
+    /// Records running and pending jobs for a pipeline and its children as of `at`.
     pub fn apply_active(&mut self, parent: u64, at: i64, own: Active, children: Vec<(u64, Active)>) {
         let Some(p) = self.pipelines.get_mut(&parent) else {
             return;
@@ -621,8 +613,7 @@ impl State {
         if is_final(&p.status) {
             return;
         }
-        // Pages show how long jobs have been running as of `at`, so they are
-        // out of date whenever something is listed, changed or not.
+        // Mark dirty whenever active jobs exist, since displayed durations depend on `at`.
         let mut changed = p.active_at == 0 || p.active != own || !own.is_empty();
         p.active = own;
         p.active_at = at;
@@ -670,10 +661,9 @@ impl State {
         }
     }
 
-    /// Picks the most urgent request to make and marks it as taken. Pending
-    /// detail goes newest pipeline first, a parent before its children, so the
-    /// most recent pipelines are complete first. After that, whichever running
-    /// pipeline was looked at longest ago.
+    /// Selects and claims the highest-priority pending task: dirty pipeline
+    /// details first (newest pipeline first, parent before children), then the
+    /// stalest running pipeline, then log excerpts and finished-pipeline counts.
     pub fn next_task(&mut self, now: i64, refresh: i64) -> Option<Task> {
         let task = self.pick(now, refresh);
         if task.is_some() {
@@ -720,8 +710,7 @@ impl State {
             if is_active(&p.status) && p.checked + refresh <= now && stale.map_or(true, |s| p.checked < s.0) {
                 stale = Some((p.checked, p.id, None));
             }
-            // Children are re-read when their parent's job counts say something
-            // new failed; this is only a slow safety net behind that.
+            // Fallback refresh for active children (normally triggered via parent job counts).
             for c in p.stacks.iter().filter_map(|s| s.child.as_ref()) {
                 if is_active(&c.status) && c.checked + 6 * refresh <= now && stale.map_or(true, |s| c.checked < s.0) {
                     stale = Some((c.checked, p.id, Some(c.id)));
@@ -732,8 +721,8 @@ impl State {
             if let Some(job) = self.next_excerpt(now) {
                 return Some(Task::Log { job });
             }
-            // Nothing else to do: sizes of pipelines that finished before we
-            // were watching, newest first, at most one every 20 seconds.
+            // Idle backfill: fetch final job counts for already-finished pipelines
+            // (newest first, rate-limited to one every 20 seconds).
             if now - self.trickled < 20 {
                 return None;
             }
@@ -775,9 +764,8 @@ impl State {
         })
     }
 
-    /// The next failed job whose log has not been looked at. Nothing marks it
-    /// as taken: it stays next until `set_excerpt` records an outcome, or
-    /// `defer_excerpt` puts it off.
+    /// Returns the next failed job ID needing a log excerpt. Remains eligible
+    /// until resolved by `set_excerpt` or deferred by `defer_excerpt`.
     fn next_excerpt(&self, now: i64) -> Option<u64> {
         if !self.want_excerpts {
             return None;
@@ -786,9 +774,8 @@ impl State {
         self.failed_jobs().map(|(_, _, j)| j.id).find(|id| !self.excerpts.contains_key(id) && !waiting(id))
     }
 
-    /// The job's log cannot be read yet: try again later. Returns false once
-    /// that has happened too often; the job is then recorded as having no
-    /// excerpt.
+    /// Schedules a retry for an unarchived job log. Returns false and marks the
+    /// excerpt unavailable once `EXCERPT_RETRIES` is exceeded.
     pub fn defer_excerpt(&mut self, job: u64, now: i64) -> bool {
         let tries = self.excerpt_retry.get(&job).map_or(0, |(_, tries)| *tries);
         self.version += 1;
@@ -846,7 +833,7 @@ impl State {
                     c.jobs_dirty = true;
                 }
             }
-            // Stays next in line by itself.
+            // Remains eligible in next_excerpt without extra flags.
             Task::Log { .. } => {}
         }
     }
@@ -879,7 +866,7 @@ impl State {
         old.len()
     }
 
-    /// Number of detail requests still owed (shown while backfilling).
+    /// Number of pending detail requests (shown in sync status while backfilling).
     pub fn backlog(&self) -> usize {
         self.pipelines
             .values()
@@ -1006,13 +993,13 @@ mod tests {
         assert!(s.dirty_refs.remove("pr1_x"));
         s.apply_active(10, 500, Active::default(), vec![(11, busy.clone())]);
         assert!(s.dirty_refs.remove("pr1_x"));
-        // With nothing going on, a second look changes nothing.
+        // When idle, repeated empty snapshots do not mark the ref dirty.
         s.apply_active(10, 800, Active::default(), vec![(11, Active::default())]);
         assert!(s.dirty_refs.remove("pr1_x"));
         s.apply_active(10, 1100, Active::default(), vec![(11, Active::default())]);
         assert!(s.dirty_refs.is_empty());
 
-        // A finished pipeline has no running jobs, whatever was seen last.
+        // Finished pipelines clear active jobs regardless of previous snapshots.
         s.apply_active(10, 1400, busy.clone(), vec![(11, busy.clone())]);
         let mut child = info(11, "success", 300);
         child.source = "parent_pipeline".into();
@@ -1107,15 +1094,14 @@ mod tests {
         assert!(s.apply_job_event(11, job(8, "zlib"), "running"));
         assert_eq!(s.failed_job_ids(), HashSet::from([4, 6, 7]));
 
-        // A log that cannot be read yet is put off, for longer every time,
-        // and other work goes on meanwhile.
+        // Unarchived logs back off exponentially without blocking other work.
         assert!(s.defer_excerpt(6, 1000));
         assert_eq!(s.next_task(1599, 60), None);
         assert_eq!(s.next_task(1600, 60), Some(Task::Log { job: 6 }));
         assert!(s.defer_excerpt(6, 1600));
         assert_eq!(s.next_task(2799, 60), None);
         assert_eq!(s.next_task(2800, 60), Some(Task::Log { job: 6 }));
-        // In the end it is given up on.
+        // After max retries, mark the excerpt unavailable.
         let mut now = 2800;
         for _ in 2..EXCERPT_RETRIES {
             assert!(s.defer_excerpt(6, now));
@@ -1124,7 +1110,7 @@ mod tests {
         assert_eq!(now, 2800 + (4 + 8 + 16 + 32 + 64) * 600);
         assert!(!s.defer_excerpt(6, now) && s.excerpts[&6] == false && s.excerpt_retry.is_empty());
         assert_eq!(s.next_task(now, 60), None);
-        // A restart gives jobs without an excerpt another chance.
+        // Restarting retries jobs that previously had no excerpt.
         s.reindex();
         assert_eq!(s.excerpts, BTreeMap::from([(4, true), (5, true)]));
         while matches!(s.next_task(now, 60), Some(Task::Parent { .. })) {

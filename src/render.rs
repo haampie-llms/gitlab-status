@@ -1,6 +1,6 @@
-//! Turns the state into static files: plain HTML plus a `.gz` twin for nginx's
-//! `gzip_static`. Only pages of refs that changed are regenerated, and a file is
-//! only replaced when its content differs, so nginx's ETags stay stable.
+//! Renders in-memory state into static HTML/text files and pre-compressed `.gz`
+//! copies for nginx's `gzip_static`. Only dirty refs are regenerated, and files
+//! are rewritten only when their content changes so ETags stay stable.
 
 use crate::state::{pr_ref, Active, Job, Pipeline, Running, State, MAX_RUNNING};
 use crate::{log, time, Config, Shared};
@@ -13,7 +13,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-/// Most pipelines shown on one branch page (`develop` gets one per merge).
+/// Maximum number of earlier pipelines shown on one branch page.
 const MAX_PER_PAGE: usize = 40;
 
 pub struct Site {
@@ -25,10 +25,10 @@ pub struct Site {
     /// When the overview was last rendered; its sections depend on the clock.
     index_at: i64,
     first_pass: bool,
-    /// Directory of the log excerpts, which `sweep` leaves alone.
+    /// Log excerpt directory (ignored by `sweep`).
     excerpts: PathBuf,
-    /// What each ref's pages say about failures elsewhere, as a hash: when
-    /// that changes the pages are regenerated although the ref did not change.
+    /// Per-ref hash of "also fails in" cross-references, used to trigger
+    /// re-rendering when failures on other refs change.
     elsewhere: HashMap<String, u64>,
 }
 
@@ -67,15 +67,15 @@ impl Site {
         let _ = std::fs::remove_file(path);
     }
 
-    /// Removes pages left behind by a previous run. Only looks below the
-    /// repository directory, which holds nothing but generated pages.
+    /// Removes stale generated pages left over from previous runs under the
+    /// repository directory.
     fn sweep(&mut self, repo: &str) {
         fn walk(site: &Site, dir: &Path, removed: &mut usize) {
             let Ok(entries) = std::fs::read_dir(dir) else { return };
             for entry in entries.flatten() {
                 let path = entry.path();
                 match entry.file_type() {
-                    // Log excerpts are the poller's, see `gitlab::sweep_excerpts`.
+                    // Log excerpts are managed by `gitlab::sweep_excerpts`.
                     Ok(t) if t.is_dir() && path == site.excerpts => {}
                     Ok(t) if t.is_dir() => {
                         walk(site, &path, removed);
@@ -109,8 +109,8 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Readers (nginx) never see a half-written file.
-/// Writes a file of the site and its `.gz` twin, creating directories as needed.
+/// Atomically writes a site file and its pre-compressed `.gz` copy,
+/// creating parent directories as needed.
 pub fn write(path: &Path, body: &str) -> std::io::Result<()> {
     let mut gz = GzEncoder::new(Vec::with_capacity(body.len() / 4 + 64), Compression::new(6));
     gz.write_all(body.as_bytes())?;
@@ -122,10 +122,10 @@ pub fn write(path: &Path, body: &str) -> std::io::Result<()> {
     replace(&with_suffix(path, ".gz"), &gz)
 }
 
-/// Directory below the repository's pages that holds the log excerpts.
+/// Subdirectory under the repository root storing job log excerpts.
 pub const EXCERPT_DIR: &str = "job";
 
-/// Site path, without the leading slash, of the excerpt of a job's log.
+/// Relative site path (without leading slash) for a job's log excerpt.
 pub fn excerpt_path(cfg: &Config, job: u64) -> String {
     format!("{}/{EXCERPT_DIR}/{job}.txt", cfg.github_repo)
 }
@@ -146,7 +146,7 @@ fn ref_url(cfg: &Config, ref_: &str) -> Option<String> {
     if let Some((n, _)) = pr_ref(ref_) {
         return Some(format!("/{}/pull/{n}", cfg.github_repo));
     }
-    // Refs become file names: refuse anything that could leave the directory.
+    // Reject refs that could cause path traversal.
     let safe = !ref_.is_empty()
         && !ref_.contains('\0')
         && ref_.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
@@ -297,7 +297,7 @@ footer { margin-top: 3em; padding-top: 0.8em; border-top: 1px solid var(--line);
 .pct { display: inline-block; width: 2.6em; text-align: right; font-variant-numeric: tabular-nums; }
 ";
 
-/// A mark next to the status word, so that it does not rest on color alone.
+/// Status symbol shown next to the status label (for accessibility beyond color).
 fn symbol(status: &str) -> &'static str {
     match status {
         "success" => "✓",
@@ -308,8 +308,8 @@ fn symbol(status: &str) -> &'static str {
     }
 }
 
-/// `text` is the site path of the page's plain-text twin, if it has one.
-/// `status` colors the tab icon, so a pipeline's state shows in the tab bar.
+/// Writes the HTML document header. `text` is the optional plain-text URL
+/// for `<link rel="alternate">`; `status` sets the favicon color.
 fn page_start(out: &mut String, title: &str, text: Option<&str>, status: Option<&str>) {
     let color = match status {
         Some("failed") => "cf222e",
@@ -334,10 +334,8 @@ fn page_start(out: &mut String, title: &str, text: Option<&str>, status: Option<
     let _ = write!(out, "<style>\n{STYLE}</style>\n</head>\n<body>\n");
 }
 
-/// Every page ends with a footer saying when the data was last synced. That
-/// line is a file of its own, so it stays current without regenerating every
-/// page; the one script on the site fetches it. Without JavaScript the footer
-/// is a link to the same file.
+/// Shared page footer that fetches `/sync.txt` so the last-synced time updates
+/// without regenerating every page (falls back to a plain link without JS).
 const PAGE_END: &str = "<footer id=\"sync\"><a href=\"/sync.txt\">sync status</a></footer>\n\
 <script>fetch(\"/sync.txt\").then(r => r.ok && r.text()).then(t => { \
 if (t) document.getElementById(\"sync\").textContent = t })</script>\n\
@@ -389,9 +387,8 @@ fn failed_rows(p: &Pipeline) -> impl Iterator<Item = (&str, &Job)> {
     p.failed.iter().map(|j| ("", j)).chain(children.flat_map(|(stack, c)| c.failed.iter().map(move |j| (stack, j))))
 }
 
-/// What a page is about: all mirror branches of a pull request share one
-/// page, any other branch has its own. Branches sort before pull requests,
-/// and those newest first.
+/// Page identity: mirrored branches of a PR share one entry, other branches
+/// have their own. Sorts branches first, then PRs newest-first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 enum Origin<'a> {
     Branch(&'a str),
@@ -405,11 +402,9 @@ fn origin(ref_: &str) -> Origin<'_> {
     }
 }
 
-/// Where each failed job fails right now, by stack and job name. A job that
-/// also fails on other branches is probably not broken by the change at hand.
-/// "Right now" is the newest pipeline of every branch and pull request; while
-/// that one is still going it may not have reached the job yet, so then the
-/// newest finished one counts as well.
+/// Index mapping `(stack, job_name)` to branches/PRs where that job currently
+/// fails. Uses each origin's newest pipeline, plus its newest finished
+/// pipeline if the newest one is still running.
 pub struct Elsewhere<'a>(HashMap<(&'a str, &'a str), BTreeSet<Origin<'a>>>);
 
 impl<'a> Elsewhere<'a> {
@@ -431,14 +426,13 @@ impl<'a> Elsewhere<'a> {
         Elsewhere(map)
     }
 
-    /// The other branches and pull requests in which this job fails too.
+    /// Other branches and PRs where this job also fails.
     fn others(&self, stack: &str, job: &Job, me: Origin) -> Vec<Origin<'a>> {
         let all = self.0.get(&(stack, job.name.as_str()));
         all.into_iter().flatten().filter(|o| **o != me).copied().collect()
     }
 
-    /// For each ref with failed jobs that fail elsewhere too, a hash of what
-    /// its pages say about that.
+    /// Computes a per-ref hash of cross-referenced failures for change detection.
     fn views(&self, st: &'a State) -> HashMap<String, u64> {
         let mut views: HashMap<&str, DefaultHasher> = HashMap::new();
         for p in st.pipelines.values() {
@@ -471,7 +465,7 @@ fn also_text(others: &[Origin], max: usize) -> String {
     out
 }
 
-/// The same as links to their pages on this site.
+/// Formats `others` as comma-separated HTML links, capped at `max` entries.
 fn also_html(cfg: &Config, others: &[Origin], max: usize) -> String {
     let mut out = String::new();
     for (i, o) in others.iter().take(max).enumerate() {
@@ -495,8 +489,7 @@ fn also_html(cfg: &Config, others: &[Origin], max: usize) -> String {
     out
 }
 
-/// Running jobs, jobs waiting for a runner, and since when the first of those
-/// waits (0 if unknown), across a pipeline.
+/// Aggregates `(running, pending, earliest_pending_since)` across a pipeline.
 fn active_totals(active: &[(&str, &Active)]) -> (u32, u32, i64) {
     let since = active.iter().map(|(_, a)| a.pending_since).filter(|t| *t > 0).min();
     (
@@ -506,9 +499,8 @@ fn active_totals(active: &[(&str, &Active)]) -> (u32, u32, i64) {
     )
 }
 
-/// `43 jobs running, 7 waiting for a runner (longest: 26m 3s)`, where `wait`
-/// is the longest any of them has waited (0 if unknown). In HTML the term is
-/// explained on hover.
+/// Formats active job counts (e.g. `43 jobs running, 7 waiting for a runner
+/// (longest: 26m 3s)`), wrapping "waiting for a runner" in `<abbr>` for HTML.
 fn busy_phrase(running: u32, pending: u32, wait: i64, html: bool) -> String {
     let mut out = match (running, pending) {
         (0, 0) => return "no job running or waiting for a runner".to_string(),
@@ -529,15 +521,14 @@ fn busy_phrase(running: u32, pending: u32, wait: i64, html: bool) -> String {
     out
 }
 
-/// What one pipeline is busy with.
+/// Active job summary for a single pipeline.
 fn active_summary(p: &Pipeline, html: bool) -> String {
     let (running, pending, since) = active_totals(&p.active());
     busy_phrase(running, pending, if since > 0 { (p.active_at - since).max(0) } else { 0 }, html)
 }
 
-/// The same across all pipelines that are still going, superseded ones
-/// included. Each pipeline is read at its own time, so this is a sum over
-/// the last few minutes. `None` until one of them has been read.
+/// Active job summary summed across all currently running pipelines
+/// (including superseded ones). Returns `None` if none have been queried yet.
 fn busy_total(st: &State, html: bool) -> Option<String> {
     let (mut running, mut pending, mut wait, mut read) = (0, 0, 0, false);
     for p in st.pipelines.values().filter(|p| !is_done(&p.status) && p.active_at > 0) {
@@ -560,8 +551,8 @@ fn longest_running(p: &Pipeline) -> Vec<(&str, &Running)> {
     jobs
 }
 
-/// `excerpt`: whether the end of the job's log is on this site. `also`: the
-/// cell saying where else the job fails, if the table has that column.
+/// Renders one failed-job table row. `excerpt` enables the local excerpt link;
+/// `also` renders the optional "Also fails in" column.
 fn job_row(out: &mut String, links: &Links, stack: &str, job: &Job, excerpt: bool, also: Option<&[Origin]>) {
     // Cells that may be cut off carry the full text as a tooltip.
     let _ = write!(
@@ -600,10 +591,9 @@ fn fact(out: &mut String, name: &str, class: &str, value: &str) {
     let _ = write!(out, ">{value}</td></tr>\n");
 }
 
-/// The body of a pull request, branch or commit page. The newest pipeline is
-/// the subject: its facts, its failed jobs across all child pipelines, and the
-/// stacks that need attention. Superseded pipelines are one table row each.
-/// `lead` are fact rows (name, HTML) that identify the page, shown first.
+/// Renders the body of a PR, branch, or commit page: summary table, failed
+/// jobs across all stacks, active jobs (if running), stack statuses, and a
+/// table of earlier pipelines. `lead` rows are prepended to the summary table.
 fn detail(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, lead: &[(&str, String)], pipes: &[&Pipeline]) {
     let Some(p) = pipes.first() else { return };
     let links = Links { cfg };
@@ -695,7 +685,7 @@ fn detail(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, lead: &[
 
     // ---- failed jobs
     if !rows.is_empty() {
-        // Where else each job fails; a column only if any of them does.
+        // Include the "Also fails in" column only if at least one job has matches.
         let me = origin(&p.ref_);
         let others: Vec<Vec<Origin>> = rows.iter().map(|(stack, job)| also.others(stack, job, me)).collect();
         let column = others.iter().any(|o| !o.is_empty());
@@ -722,7 +712,7 @@ fn detail(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, lead: &[
         );
     }
 
-    // ---- what a pipeline that is still going is busy with
+    // ---- running jobs
     let busy = going && p.active_at > 0;
     if busy {
         let _ = write!(
@@ -733,7 +723,7 @@ fn detail(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, lead: &[
         );
         let jobs = longest_running(p);
         if !jobs.is_empty() {
-            // As narrow as its content, so that the time is next to the name.
+            // Shrink-wrap table width so durations sit close to job names.
             out.push_str("<table class=\"fit\">\n<tr><th>Stack</th><th>Job</th><th>Running for</th></tr>\n");
             for (stack, job) in &jobs {
                 let _ = write!(
@@ -978,8 +968,7 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
             out.push_str("</td><td class=\"num\">");
             let url = ref_url(cfg, &p.ref_);
             match (&url, pr_ref(&p.ref_)) {
-                // Number and branch both lead to the details page: the branch is
-                // what people look for, and the larger thing to hit.
+                // Link both the PR number and the branch name to the detail page.
                 (Some(url), Some((n, _))) => {
                     let _ = write!(
                         out,
@@ -1094,7 +1083,7 @@ fn commit_page(st: &State, cfg: &Config, also: &Elsewhere, sha: &str, pipes: &[&
         Esc(&links.github(&format!("commit/{sha}"))),
         Esc(&sha[..10]),
     );
-    // Where the commit belongs: links to the pull request or branch page.
+    // Link back to the PR or branch pages associated with this commit.
     let refs: BTreeSet<&str> = pipes.iter().map(|p| p.ref_.as_str()).collect();
     let mut lead_rows: Vec<(&str, String)> = Vec::new();
     for ref_ in refs {
@@ -1112,8 +1101,7 @@ fn commit_page(st: &State, cfg: &Config, also: &Elsewhere, sha: &str, pipes: &[&
     out
 }
 
-/// What a request for a log excerpt that is not there gets. That is not the
-/// same as "no such job": excerpts follow the jobs with some delay.
+/// 404 body returned when a requested job log excerpt does not exist yet.
 fn no_excerpt(cfg: &Config) -> String {
     let full = format!("{}/{}/-/jobs/<id>/raw", cfg.gitlab_url, cfg.project);
     if cfg.excerpt == 0 {
@@ -1143,9 +1131,8 @@ fn not_found(cfg: &Config) -> String {
     out
 }
 
-// ---- Plain-text twins: the same facts with as few characters as possible.
-// Jobs are referred to by id (one URL template per page instead of two URLs per
-// job), 32-character spec hashes are cut to 7, and only what failed is listed.
+// ---- Plain-text output: compact format using job IDs with a single URL
+// template per page, 7-character spec hashes, and only failed jobs.
 
 /// `hdf5@1.14 /5ksylb6wgffwacf4sutwv6loaib2kt72 E4S` -> `hdf5@1.14 /5ksylb6 E4S`
 fn short_name(name: &str) -> String {
@@ -1161,8 +1148,8 @@ fn short_name(name: &str) -> String {
     words.join(" ")
 }
 
-/// What to call a mirrored branch: GitHub's `owner:branch` once it is known
-/// (so people can search for their name), the bare branch until then.
+/// Display name for a mirrored PR branch: GitHub's `owner:branch` if known,
+/// otherwise the bare branch name.
 fn branch_name<'a>(st: &'a State, ref_: &'a str) -> &'a str {
     st.label(ref_).unwrap_or_else(|| pr_ref(ref_).map_or(ref_, |(_, branch)| branch))
 }
@@ -1180,10 +1167,8 @@ fn thousands(n: u32) -> String {
     out
 }
 
-/// Progress as a table cell: a bar of fixed width with the percentage beside
-/// it, so a column of them compares at a glance; the exact counts are in the
-/// tooltip. `bad` turns the bar red. `unstarted` stacks make the total a lower
-/// bound, and a share of it meaningless, so then it only says so.
+/// Renders a progress bar table cell with percentage and exact-count tooltip.
+/// Sets the bar red when `bad` is true, or shows "starting" while `unstarted > 0`.
 fn progress_cell(progress: Option<(u32, u32)>, bad: bool, unstarted: usize) -> String {
     match progress {
         None => "<td></td>".to_string(),
@@ -1201,7 +1186,7 @@ fn progress_cell(progress: Option<(u32, u32)>, bad: bool, unstarted: usize) -> S
     }
 }
 
-/// The size of a pipeline in jobs, as a table cell.
+/// Renders a pipeline's total job count as a table cell.
 fn jobs_cell(progress: Option<(u32, u32)>, unstarted: usize) -> String {
     match progress {
         None => "<td class=\"num\"></td>".to_string(),
@@ -1269,8 +1254,7 @@ fn pipeline_text(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, p
                 if !j.reason.is_empty() && j.reason != "script_failure" {
                     let _ = write!(out, " [{}]", j.reason);
                 }
-                // Excerpts arrive a little after the job; say so rather than
-                // let a reader run into a missing page.
+                // Note excerpt availability inline so readers know before requesting it.
                 out.push_str(match st.excerpts.get(&j.id) {
                     _ if cfg.excerpt == 0 => "",
                     Some(true) => "",
@@ -1424,7 +1408,7 @@ fn index_text(st: &State, cfg: &Config, now: i64) -> String {
     out
 }
 
-/// https://llmstxt.org: tells agents what is here and how to ask for it.
+/// Generates `/llms.txt` (https://llmstxt.org) describing available endpoints.
 fn llms_txt(cfg: &Config) -> String {
     format!(
         "# GitLab CI status of {repo}\n\n\
@@ -1507,8 +1491,7 @@ pub fn pass(shared: &Shared, site: &mut Site) {
         let mut dirty: Vec<String> = st.dirty_refs.drain().collect();
         let st = &*st;
         (pipelines, children) = (st.pipelines.len(), st.child_parent.len());
-        // A page also says where else its failed jobs fail, which changes
-        // with other refs' pipelines rather than its own.
+        // Mark refs dirty if their "also fails in" cross-references changed.
         let also = Elsewhere::new(st);
         if !dirty.is_empty() || site.first_pass {
             let views = also.views(st);
@@ -1520,8 +1503,7 @@ pub fn pass(shared: &Shared, site: &mut Site) {
             }
             site.elsewhere = views;
         }
-        // The overview says how long ago things changed, to the minute, so
-        // it is also refreshed when nothing changed.
+        // Refresh the index every minute so relative timestamps stay current.
         if !dirty.is_empty() || site.first_pass || now - site.index_at >= 60 {
             site.index_at = now;
             files.push(("index.html".into(), index(st, cfg, now)));
@@ -1749,8 +1731,7 @@ mod tests {
         );
     }
 
-    /// The fixture with a pipeline that is busy, and a job that fails in more
-    /// than one place.
+    /// Test fixture with an active pipeline and a job failing on multiple refs.
     fn busy_state() -> State {
         use crate::state::Bridge;
         let mut st = state();
@@ -1832,7 +1813,7 @@ mod tests {
         assert!(ref_page(&st, &cfg, &also, "pr7_feat/x", &pr7).contains("<td title=\"#9\"><a href=\"/org/repo/pull/9\">#9</a></td>"));
         assert_ne!(also.views(&st).get("pr7_feat/x"), views.get("pr7_feat/x"));
 
-        // Without anything failing elsewhere the table has no such column.
+        // Omit the "Also fails in" column when no job fails on other refs.
         st.apply_jobs(13, Some(30), vec![], false);
         let pr7: Vec<&Pipeline> = st.pipelines.values().rev().filter(|p| p.ref_ == "pr7_feat/x").collect();
         let also = Elsewhere::new(&st);
@@ -1875,7 +1856,7 @@ mod tests {
              full log: https://gitlab.example/grp/proj/-/jobs/<id>/raw\n"
         ));
 
-        // The overview adds up all pipelines that are still going.
+        // The index page sums active jobs across all running pipelines.
         let html = index(&st, &cfg, 1796081600);
         assert!(html.contains(
             "<h2 id=\"running\">Running (2)</h2>\n<p class=\"sub\">In total: 14 jobs running, \
@@ -1896,7 +1877,7 @@ mod tests {
         assert!(pr9(&st).contains("UTC: no job running or waiting for a runner.</p>"));
         assert!(index(&st, &cfg, 1796081600).contains(">In total: no job running or waiting for a runner.</p>"));
 
-        // A pipeline that is not looked at any more says nothing about it.
+        // Finished pipelines do not show running-job sections or columns.
         let finished: Vec<&Pipeline> = st.pipelines.values().rev().filter(|p| p.ref_ == "pr7_feat/x").collect();
         let page = ref_page(&st, &cfg, &Elsewhere::new(&st), "pr7_feat/x", &finished);
         assert!(!page.contains("Running jobs") && !page.contains("<th>Waiting</th>"));

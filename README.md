@@ -1,39 +1,39 @@
 # gitlab-status
 
-Fast, static status pages for the CI pipelines of a GitLab project.
+Fast, static status pages for a GitLab project's CI pipelines.
 
-With parent/child pipelines, finding out which jobs failed for a change means
-opening the pipeline on GitLab and then one page per child pipeline.
-gitlab-status mirrors the last week of pipelines into small pre-rendered pages
-instead: one per pull request, listing the failed jobs of all its child
-pipelines together, with a link to each job's log.
+With parent/child pipelines, finding out which jobs failed on a PR requires
+opening the parent pipeline on GitLab and then clicking through each child
+pipeline individually. `gitlab-status` mirrors the past week of pipelines into
+small, pre-rendered pages instead: one page per pull request, listing failed
+jobs from all child pipelines together with links to their logs.
 
-It is a single small daemon that polls GitLab and writes static files; nginx
-serves them. It was written for [Spack](https://github.com/spack/spack-packages),
-whose pull requests are mirrored from GitHub to a GitLab instance for CI, and
-the defaults point there.
+It is a single daemon that polls GitLab and writes static files for nginx to
+serve. It was written for [Spack](https://github.com/spack/spack-packages),
+whose pull requests are mirrored from GitHub to GitLab for CI, and the defaults
+point there.
 
 ## Pages
 
-URLs follow GitHub, so replacing `github.com` in a pull request URL with the
-host of this site leads to its CI status.
+URLs match GitHub's layout, so replacing `github.com` in a pull request URL with
+this site's hostname takes you directly to its CI status.
 
-| URL | Shows |
+| URL | Description |
 | --- | --- |
-| `/` | latest pipeline of every branch (running, finished in the last 24 hours, older) with its size in jobs and what failed |
-| `/<owner>/<repo>/pull/<number>` (also `…/files`, `…/checks`) | newest pipeline of a pull request, its failed jobs, what it is busy with while it runs, and earlier pipelines |
-| `/<owner>/<repo>/commit/<sha>`, `/<owner>/<repo>/pull/<number>/commits/<sha>` | the same for one commit: the PR head, or the merge commit CI ran on |
-| `/<owner>/<repo>/tree/<branch>` | the same for a branch that is not a pull request |
-| `/<owner>/<repo>/job/<id>` (also `….txt`) | the end of a failed job's log, where the error usually is; text only |
-| `/sync.txt` | one line: time of the last sync and what is still loading |
-| `/status.json` | the same with queue length, request and error counters |
-| `/llms.txt` | a description of the above for agents |
+| `/` | Latest pipeline for every branch (running, finished in the last 24 hours, older), with job counts and failures |
+| `/<owner>/<repo>/pull/<number>` (also `…/files`, `…/checks`) | Latest pipeline for a pull request: failed jobs, active jobs while running, and earlier pipelines |
+| `/<owner>/<repo>/commit/<sha>`, `/<owner>/<repo>/pull/<number>/commits/<sha>` | Pipeline status for a specific commit (either the PR head or the CI merge commit) |
+| `/<owner>/<repo>/tree/<branch>` | Pipeline status for a non-PR branch |
+| `/<owner>/<repo>/job/<id>` (also `….txt`) | Excerpt from the end of a failed job's log (plain text only) |
+| `/sync.txt` | Single-line sync timestamp and remaining backlog |
+| `/status.json` | Sync status, queue length, and request/error counters |
+| `/llms.txt` | Site summary for LLM agents |
 
-Every page exists twice: as plain HTML for browsers, and as plain text for
-`curl`, scripts and agents. The text is much smaller (a pull request with 37 KB
-of HTML is under 1 KB of text). nginx picks by the `Accept` header: HTML if it
-contains `text/html`, text otherwise. Appending `.txt` or `.html` to a URL
-forces one.
+Every page is generated in both HTML (for browsers) and plain text (for `curl`,
+scripts, and agents). The plain-text version is much smaller (a PR page that is
+37 KB of HTML is under 1 KB of text). nginx chooses the format from the `Accept`
+header (HTML if it includes `text/html`, plain text otherwise). Appending `.txt`
+or `.html` to a URL forces that format.
 
 ```console
 $ curl https://status.example.org/spack/spack-packages/pull/1234
@@ -56,94 +56,89 @@ end of a job's log: /spack/spack-packages/job/<id>.txt
 full log: https://gitlab.spack.io/spack/spack-packages/-/jobs/<id>/raw
 ```
 
-A failed job that **also fails elsewhere** says so: in the newest pipeline of
-`develop` or of other pull requests, which usually means the change at hand did
-not break it. Job names contain the hash of the spec, so this is the very same
-build. While the newest pipeline of a branch is still running, its last
-finished one counts too.
+If a failed job **also fails elsewhere** (in the latest pipeline of `develop` or
+other pull requests), that is noted next to the job, which usually indicates an
+existing failure unrelated to the PR. Because Spack job names include the spec
+hash, this matches the exact same build. When a branch's newest pipeline is
+still running, its most recent finished pipeline is included as well.
 
-A pipeline that is still running lists its **longest-running jobs** (builds of
-llvm or paraview take hours) and how many jobs are waiting for a runner, with
-the time this was read: a pipeline with nothing running and a queue is held up
-by runners, not by a build.
+Running pipelines also show their **longest-running jobs** (builds like `llvm`
+or `paraview` can take hours) and how many jobs are waiting for a runner, along
+with the timestamp of that snapshot. A pipeline with zero running jobs and a
+pending queue is blocked on runners rather than a slow build.
 
-The pages are plain HTML and CSS. They reload themselves once a minute and
-follow the system's light or dark mode. The only script is one line that loads
-`/sync.txt` into the footer, so the time of the last sync is current without
-every page being rewritten at every poll; without JavaScript the footer is a
-link to that file.
+The site uses plain HTML and CSS with automatic light/dark mode and a 60-second
+meta refresh. The only JavaScript is a one-liner that fetches `/sync.txt` into
+the footer so the last-synced time stays up to date without rewriting every page
+on each poll. Without JavaScript, the footer links directly to `/sync.txt`.
 
 ## How it works
 
-No database and, by default, no listening socket: the daemon only makes HTTPS
-requests and writes files.
+There is no database and, by default, no listening socket. The daemon only makes
+outbound HTTPS requests and writes static files to disk.
 
-1. **Poll** (every 20 s). Two list requests ask GitLab which pipelines and which
-   child pipelines changed since the last poll.
-2. **Detail.** For a pipeline that changed, its trigger jobs are read (which
-   stack started which child pipeline), and the failed jobs of pipelines that
-   failed.
-3. **Progress.** For a running pipeline, one GraphQL query every 5 minutes
-   returns the job counts (all, finished, failed) of all its child pipelines.
-   That gives the progress shown on the pages, and it tells which child
-   pipelines have new failures, so failed jobs are only read again where the
-   count changed. The same query returns the jobs that are running, with
-   their start time, and those waiting for a runner. GitLab lists at most 100
-   of each per child pipeline, so with more than that running in one stack
-   the longest-running job may be missed.
-4. **Log excerpts.** When nothing else is waiting, the end of each failed
-   job's log is fetched once, at most one every two seconds: a range request
-   for the last 64 KB. The last lines of a log are usually not the error but
-   the output of `after_script` and the artifact upload, so the excerpt is the
-   end of the job's script, which the runner marks in the log: 4 KB of it,
-   with timestamps and color codes removed, long lines cut in the middle, and
-   two things specific to Spack's CI taken out: the padding in install paths
-   and the instructions for reproducing a build. Without that mark (the job died
-   before its script, or the log hit GitLab's size limit) it is the end of
-   the log. Until GitLab has archived a log, which happens some time after
-   the job, it ignores the range and sends the whole log. A log longer than
-   64 KB is then not read but asked for again later: after 10 minutes, then
-   at doubling intervals for most of a day.
-5. **Render.** Pages of the affected pull request are regenerated and written
-   as `page.html` and `page.txt`, each with a `.gz` twin that nginx serves
-   through `gzip_static`. Files are replaced atomically and only when their
-   content changed.
+1. **Poll** (every 20 s): Two list requests query GitLab for parent and child
+   pipelines updated since the last poll.
+2. **Detail:** For each updated pipeline, the daemon fetches its trigger jobs
+   (mapping stacks to child pipelines) and the failed jobs of any failing
+   pipelines.
+3. **Progress:** Every 5 minutes for each running pipeline, a single GraphQL
+   query fetches job counts (total, finished, failed) across all child
+   pipelines. This drives the progress display and detects new failures so
+   failed jobs are only re-fetched when the failure count changes. The same
+   query returns currently running jobs (with start times) and pending jobs.
+   GitLab returns at most 100 of each per child pipeline, so if more than 100
+   jobs are running in a single stack, the longest-running one may not appear.
+4. **Log excerpts:** When no higher-priority detail requests are pending, the
+   daemon fetches the last 64 KB of each failed job's log using an HTTP Range
+   request, at most once every 2 seconds. Because the tail of a GitLab log is
+   usually `after_script` and artifact upload output rather than the failure
+   itself, the extractor uses GitLab Runner's section markers to take the last
+   4 KB of `step_script`. It strips timestamps and ANSI color codes, truncates
+   long lines in the middle, and removes Spack-specific noise (install-path
+   padding and local reproduction instructions). If no `step_script` marker is
+   present (e.g. if the job failed before its script ran or hit GitLab's log
+   size limit), it falls back to the end of the log. Until GitLab archives a
+   job's log, it ignores the `Range` header and returns the full log; if that
+   log is larger than 64 KB, the daemon skips reading the body and retries with
+   exponential backoff starting at 10 minutes (up to ~21 hours).
+5. **Render:** Affected PR, branch, and commit pages are regenerated as `.html`
+   and `.txt` files along with pre-compressed `.gz` copies for nginx's
+   `gzip_static`. Files are written atomically and only when their content
+   changes.
 
-State is the last 7 days of pipelines in memory, with a snapshot file so that a
-restart continues where it stopped. Only failed jobs are stored. Logs are not,
-except for the excerpts, which are files on the site (about 1.5 KB compressed
-per failed job) and are deleted with their pipeline.
+The daemon keeps the last 7 days of pipelines in memory and periodically writes
+a JSON snapshot so restarts resume without a full backfill. Only failed jobs are
+stored. Full logs are never stored; only the excerpts are saved on disk (about
+1.5 KB compressed per failed job) and cleaned up once their pipeline expires.
 
-Pull request branches are shown the way GitHub writes them, `owner:branch`, so
-people can search a page for their name. The mirrored branch name does not
-contain the owner, so it is looked up on GitHub: 100 pull requests per request
-on a fresh start, single lookups afterwards, every answer kept. This fits
-GitHub's unauthenticated limit of 60 requests an hour.
+Pull request branches are displayed in GitHub's `owner:branch` format so users
+can search for their username. Because mirrored branch names omit the owner, the
+daemon fetches labels from the GitHub API (100 PRs per page on initial backfill,
+individual lookups afterward) and caches all results, including missing PRs.
+This stays within GitHub's unauthenticated limit of 60 requests per hour.
 
-**Webhooks** are optional. With `WEBHOOK_SECRET` set, the daemon listens on
-`127.0.0.1:8787` for GitLab "Pipeline events" and "Job events", which makes
-updates immediate. Polling stays on, so a missed event only costs time.
+**Webhooks** are optional. Setting `WEBHOOK_SECRET` starts a listener on
+`127.0.0.1:8787` for GitLab "Pipeline events" and "Job events" so updates appear
+immediately. Polling remains active as a fallback in case an event is missed.
 
-## What it costs
+## Resource usage
 
-Measured on a virtual machine with 1 CPU and 512 MB of memory, mirroring
-`spack/spack-packages` (about 300 pipelines, 5,000 child pipelines and 800
-failed jobs per week):
+Measured on a 1 vCPU / 512 MB RAM VM mirroring `spack/spack-packages` (~300
+pipelines, ~5,000 child pipelines, and ~800 failed jobs per week):
 
-- **Server.** The daemon uses about 16 MB of memory and 0.2% of the CPU. The
-  generated site is 13 MB. nginx served a pull request page 113,000 times per
-  second in a same-host benchmark.
-- **GitLab.** Requests go over one connection, one at a time. With 18 pipelines
-  and 48 child pipelines running, the daemon made 72 requests in five minutes,
-  about one every four seconds: two list requests per poll, one count query per
-  running pipeline every 5 minutes, and a few requests for each pipeline that
-  changed, and one for the log of each job that failed. Asking for the
-  running jobs as well made the count query slower, about 1.7 instead of 1.2
-  seconds, with an answer of up to 16 KB. A fresh start costs
-  roughly 1,300 requests spread over ten minutes, followed by the logs of the
-  week's failed jobs at one every two seconds.
-  `REFRESH_SECS` and `POLL_SECS` set the pace; webhooks make most of the
-  polling unnecessary.
+- **Server:** ~16 MB RAM, ~0.2% CPU, 13 MB on disk. In a localhost benchmark,
+  nginx served a PR page at 113,000 requests/second.
+- **GitLab API:** All requests use a single persistent connection, one at a
+  time. With 18 parent pipelines and 48 child pipelines running, the daemon made
+  72 requests in 5 minutes (~1 request every 4 seconds): two list requests per
+  poll, one GraphQL query per running pipeline every 5 minutes, detail requests
+  for updated pipelines, and one log request per failed job. Including running
+  and pending jobs in the GraphQL query increased its latency from ~1.2 s to
+  ~1.7 s (responses up to 16 KB). A cold start takes roughly 1,300 requests over
+  ~10 minutes, followed by log excerpts for the week's failed jobs at one every
+  2 seconds. Adjust `REFRESH_SECS` and `POLL_SECS` to tune request volume;
+  enabling webhooks reduces the need for frequent polling.
 
 ## Build
 
@@ -152,10 +147,10 @@ cargo test
 cargo build --release
 ```
 
-`./build-linux.sh` cross-compiles a static x86_64 Linux binary to
-`target/x86_64-unknown-linux-musl/release/gitlab-status`. It needs
-`rustup target add x86_64-unknown-linux-musl` and `zig`, which serves as the C
-cross compiler for the TLS library.
+`./build-linux.sh` cross-compiles a static `x86_64` Linux binary to
+`target/x86_64-unknown-linux-musl/release/gitlab-status`. It requires
+`rustup target add x86_64-unknown-linux-musl` and `zig` (used as the C cross
+compiler for the TLS library).
 
 ## Deploy
 
@@ -172,62 +167,61 @@ sudo ln -s ../sites-available/gitlab-status /etc/nginx/sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-The unit runs the daemon as its own user with a 64 MB memory cap. systemd
-creates `/var/lib/gitlab-status` for it: `www/` is the site, `state.json` the
-snapshot.
+The systemd unit runs the daemon as a dedicated user with a 64 MB memory limit
+and creates `/var/lib/gitlab-status` (`www/` for the static site, `state.json`
+for the snapshot).
 
-`deploy/nginx.conf` is the site: set its `server_name` and add TLS, for example
-with `certbot --nginx`. It includes `deploy/nginx-snippet.conf`, which holds the
-routing rules and can be replaced on updates without touching the site file.
-The snippet has the repository path `spack/spack-packages` written out; change
-it there for another project.
+`deploy/nginx.conf` defines the server block: set `server_name` and configure
+TLS (e.g., with `certbot --nginx`). It includes `deploy/nginx-snippet.conf` for
+the routing rules, so the snippet can be updated without modifying the site
+config. The snippet hardcodes `spack/spack-packages`; update it if you are
+mirroring a different repository.
 
-The first start loads the details of a week of pipelines, which takes about ten
-minutes. Pages are usable meanwhile, newest pull requests first.
+Initial startup backfills a week of pipeline details in about 10 minutes. Pages
+are served as they are generated, starting with the newest pull requests.
 
 ## Configuration
 
-Environment variables, for example in `/etc/gitlab-status.env`, which the unit
-reads.
+Settings are configured via environment variables (for example, in
+`/etc/gitlab-status.env`, which the systemd unit loads).
 
-| Variable | Default | |
+| Variable | Default | Description |
 | --- | --- | --- |
-| `OUT_DIR` | `./www` | directory the site is written to |
-| `STATE_FILE` | unset | snapshot to resume from after a restart |
-| `GITLAB_URL` | `https://gitlab.spack.io` | GitLab instance |
-| `GITLAB_PROJECT` | `spack/spack-packages` | project path on GitLab |
-| `GITLAB_TOKEN` | unset | API token; not needed for public projects |
-| `GITHUB_REPO` | `spack/spack-packages` | GitHub repository the pull requests come from |
-| `GITHUB_TOKEN` | unset | raises GitHub's rate limit for the `owner:branch` lookups |
-| `RETENTION_DAYS` | 7 | how far back pipelines are kept |
-| `POLL_SECS` | 20 | interval between polls for changed pipelines |
-| `REFRESH_SECS` | 300 | how often running pipelines are looked at again |
-| `REQUEST_GAP_MS` | 100 | minimum pause between two GitLab requests |
-| `EXCERPT_BYTES` | 4096 | how much of the end of a failed job's log to keep and show; 0 for none |
-| `WEBHOOK_SECRET` | unset | enables the webhook receiver; the secret token configured in GitLab |
-| `WEBHOOK_LISTEN` | `127.0.0.1:8787` | address of the webhook receiver |
+| `OUT_DIR` | `./www` | Output directory for the generated site |
+| `STATE_FILE` | unset | Path to the JSON state snapshot for resuming across restarts |
+| `GITLAB_URL` | `https://gitlab.spack.io` | GitLab instance URL |
+| `GITLAB_PROJECT` | `spack/spack-packages` | GitLab project path |
+| `GITLAB_TOKEN` | unset | GitLab API token (optional for public projects) |
+| `GITHUB_REPO` | `spack/spack-packages` | GitHub repository that pull requests are mirrored from |
+| `GITHUB_TOKEN` | unset | GitHub API token to raise rate limits for `owner:branch` lookups |
+| `RETENTION_DAYS` | `7` | Number of days of pipelines to keep |
+| `POLL_SECS` | `20` | Interval between GitLab pipeline list polls |
+| `REFRESH_SECS` | `300` | Interval for re-checking running pipelines |
+| `REQUEST_GAP_MS` | `100` | Minimum delay between GitLab requests |
+| `EXCERPT_BYTES` | `4096` | Maximum bytes to keep from a failed job's log (`0` disables excerpts) |
+| `WEBHOOK_SECRET` | unset | Enables the webhook receiver; must match GitLab's secret token |
+| `WEBHOOK_LISTEN` | `127.0.0.1:8787` | Listen address for the webhook receiver |
 
-To use webhooks, set `WEBHOOK_SECRET`, uncomment the `location = /hook` block
-in the nginx snippet, and add a webhook to the GitLab project with the URL
-`https://<your host>/hook`, the same secret token, and the triggers "Pipeline
-events" and "Job events".
+To enable webhooks, set `WEBHOOK_SECRET`, uncomment the `location = /hook` block
+in `deploy/nginx-snippet.conf`, and add a GitLab project webhook pointing to
+`https://<your-host>/hook` with the same secret token and "Pipeline events" and
+"Job events" enabled.
 
 ## Assumptions
 
-The pull request features rely on how Spack's CI is set up:
+The pull request features rely on Spack's CI conventions:
 
-- A mirror pushes each GitHub pull request to GitLab as a branch named
-  `pr<number>_<branch>`, containing GitHub's test merge commit
-  (`Merge <head> into <base>`). That is how pipelines are matched to pull
-  requests and to the commits people see on GitHub.
-- A pipeline starts one child pipeline per stack through trigger jobs named
+- A mirror pushes each GitHub PR to GitLab as `pr<number>_<branch>` using
+  GitHub's test merge commit (`Merge <head> into <base>`). This is how pipelines
+  are associated with PR numbers and GitHub head commits.
+- Parent pipelines launch one child pipeline per stack via trigger jobs named
   `<stack>-build`.
 
-Other branches get a page under `/<owner>/<repo>/tree/<branch>`.
+Other branches are served under `/<owner>/<repo>/tree/<branch>`.
 
-Log excerpts are read from the address behind GitLab's "raw log" button, which
-needs no token when the project's job logs are public. For a private project
-there are no excerpts.
+Log excerpts are fetched from GitLab's raw job log URL, which does not require
+authentication for projects with public job logs. Excerpts are not fetched for
+private projects.
 
 ## License
 

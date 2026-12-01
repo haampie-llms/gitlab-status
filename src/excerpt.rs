@@ -1,26 +1,22 @@
-//! Cuts the part of a job log that says why the job failed.
+//! Extracts the relevant failure excerpt from a GitLab job log.
 //!
-//! The end of a log is rarely it: after the script GitLab runs `after_script`,
-//! uploads artifacts and cleans up, which can be tens of kilobytes. The runner
-//! marks those sections in the log, so the excerpt is the end of the
-//! `step_script` section if the marker is there, and the end of the log
-//! otherwise (the job died before or without a script, or the log was cut off
-//! at GitLab's size limit).
+//! The tail of a raw log is usually `after_script`, artifact uploads, and
+//! cleanup rather than the actual error. When GitLab Runner's `step_script`
+//! section-end marker is present, we take the end of that section; otherwise
+//! we fall back to the end of the log (e.g., if the job failed before its
+//! script ran or hit GitLab's log size limit).
 
-/// Longer lines (compiler and linker command lines, mostly) are cut to this
-/// many characters, from the middle: what a line is about is at its start, and
-/// what went wrong at its end.
+/// Maximum line length before middle-truncation (preserving the start and end
+/// of long compiler/linker command lines).
 const LINE_MAX: usize = 400;
 const LINE_HEAD: usize = 150;
 
-/// Spack pads install paths in CI with repetitions of this directory name,
-/// which makes every path in a build log some 250 characters longer.
+/// Directory name repeated by Spack CI to pad install paths (~250 chars per path).
 const PADDING: &str = "__spack_path_placeholder__";
 
-/// Spack's CI ends every failed build job with the same instructions for
-/// reproducing it; they say nothing about this failure.
+/// Boilerplate local-reproduction block printed at the end of failed Spack CI builds.
 const BOILERPLATE: (&str, &str) = ("To reproduce this build locally, run:", "... then follow the printed instructions.");
-/// And a warning per log file it could not save, for the same reason.
+/// Noisy artifact-copy warning prefix printed at the end of failed Spack CI builds.
 const BOILERPLATE_LINE: &str = "==> Warning: Unable to copy files";
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -31,9 +27,8 @@ pub enum Kind {
     Tail,
 }
 
-/// `raw` is the end of a job log; `partial` says that it does not start at
-/// the beginning of the log, so its first line may be incomplete. Returns
-/// whole lines from the end, about `limit` bytes of them.
+/// Extracts up to `limit` bytes of complete lines from the end of `raw`.
+/// When `partial` is true, the first line is dropped as it may be truncated.
 pub fn extract(raw: &[u8], partial: bool, limit: usize) -> (Kind, String) {
     let text = String::from_utf8_lossy(raw);
     let mut text: &str = &text;
@@ -41,7 +36,7 @@ pub fn extract(raw: &[u8], partial: bool, limit: usize) -> (Kind, String) {
         text = text.split_once('\n').map_or("", |(_, rest)| rest);
     }
     let (kind, text) = match script_end(text) {
-        // The marker has a line of its own; the timestamp before it goes too.
+        // Drop the entire marker line, including any leading timestamp.
         Some(at) => (Kind::Script, &text[..text[..at].rfind('\n').map_or(0, |i| i + 1)]),
         None => (Kind::Tail, text),
     };
@@ -83,10 +78,10 @@ fn is_name(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-/// One log line as a terminal would end up showing it, without colors.
+/// Cleans a single log line (strips timestamps, CR overwrites, ANSI escapes, and markers).
 fn clean(line: &str) -> String {
     let line = strip_stamp(line).trim_end_matches('\r');
-    // A carriage return starts the line over (progress output).
+    // Keep only the text after the last carriage return (progress output).
     let line = line.rsplit('\r').next().unwrap_or("");
     let mut out = String::with_capacity(line.len().min(LINE_MAX + 8));
     let mut chars = line.chars().peekable();
@@ -141,7 +136,7 @@ fn collapse_padding(line: &str) -> String {
 fn drop_boilerplate(lines: &mut Vec<String>) {
     lines.retain(|l| !l.starts_with(BOILERPLATE_LINE));
     while let Some(from) = lines.iter().position(|l| l == BOILERPLATE.0) {
-        // Only as a block: if its end is not near, leave the rest alone.
+        // Only remove when the matching end line appears within 15 lines.
         let Some(len) = lines[from..].iter().take(15).position(|l| l == BOILERPLATE.1) else {
             break;
         };
@@ -192,7 +187,7 @@ fn strip_markers(line: &str) -> String {
         let after = &after[after.find(':').map_or(0, |i| i + 1)..];
         let digits = after.trim_start_matches(|c: char| c.is_ascii_digit());
         let Some(name) = digits.strip_prefix(':').filter(|_| digits.len() < after.len()) else {
-            // Not a marker after all: keep the text and look further.
+            // Not a valid marker; preserve the text and continue scanning.
             out.push_str(&rest[..rest.len() - after.len()]);
             rest = after;
             continue;
@@ -249,14 +244,14 @@ mod tests {
 
     #[test]
     fn end_of_the_log() {
-        // No script section: the runner's last words are all there is.
+        // No step_script section: fall back to the end of the log.
         let log = "Running with gitlab-runner 19.5.3\r\n\x1b[0Ksection_start:1:prepare_executor\r\x1b[0KPreparing\n\
                    section_end:2:prepare_executor\r\x1b[0K\n\n\n\x1b[31;1mERROR: Job failed: execution took longer than 1h\x1b[0;m\n\n";
         let (kind, text) = extract(log.as_bytes(), false, 4096);
         assert_eq!(kind, Kind::Tail);
         assert_eq!(text, "Running with gitlab-runner 19.5.3\nPreparing\n\nERROR: Job failed: execution took longer than 1h\n");
         assert_eq!(extract(b"", false, 4096), (Kind::Tail, String::new()));
-        // Other sections that merely start with the name do not count.
+        // Ignore sections whose names only share the step_script prefix.
         assert_eq!(extract(b"a\nsection_end:5:step_script_2\nb\n", false, 4096).0, Kind::Tail);
     }
 
@@ -302,7 +297,7 @@ mod tests {
              ==> Error: The following packages failed to install:\n\
              ==> Warning: Unable to run stand-alone tests due to unsuccessful installation\n"
         );
-        // A block that does not end is not a block.
+        // Unterminated boilerplate blocks are left intact.
         let open = "To reproduce this build locally, run:\nsomething else\n";
         assert_eq!(extract(open.as_bytes(), false, 4096).1, open);
     }

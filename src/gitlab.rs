@@ -1,12 +1,11 @@
 //! GitLab REST client and the polling loop.
 //!
-//! Steady state costs two list requests per poll interval ("which pipelines
-//! changed since the watermark"), plus one or two detail requests for each
-//! pipeline that actually changed. Everything goes over one keep-alive
-//! connection, strictly one request at a time.
+//! In steady state, each poll makes two list requests (parent and child
+//! pipelines updated since the watermark) plus detail requests for changed
+//! pipelines. All requests share one keep-alive connection, sequentially.
 //!
-//! The end of each failed job's log is fetched once, when nothing else is
-//! waiting, and an excerpt of it is written to the site.
+//! When no higher-priority tasks are pending, the poller fetches the tail of
+//! each failed job's log once and writes an excerpt to the output directory.
 
 use crate::state::{Active, Bridge, Info, Job, Running, Task, MAX_RUNNING};
 use crate::{excerpt, log, render, time, Shared};
@@ -21,15 +20,14 @@ use std::time::{Duration, Instant};
 const OVERLAP: i64 = 60;
 /// Failed jobs kept per pipeline: this many pages of 100.
 const MAX_JOB_PAGES: u32 = 2;
-/// How much of the end of a job log is requested. The script's error is
-/// followed by the output of `after_script`, which has to fit in here too.
+/// Number of trailing bytes requested from a job log (large enough to include
+/// both `after_script` output and the preceding script error).
 const LOG_WINDOW: u64 = 64 << 10;
-/// Pause between two log requests. Each one makes GitLab go to its object
-/// storage, and none of them is urgent.
+/// Minimum delay between log requests to avoid hammering GitLab object storage.
 const LOG_GAP: Duration = Duration::from_secs(2);
-/// A log that keeps failing to load is given up on after this many tries.
+/// Maximum consecutive failed attempts before skipping a job's log.
 const LOG_TRIES: u8 = 3;
-/// Excerpt files that are no longer wanted are removed this often.
+/// Interval in seconds for cleaning up obsolete excerpt files.
 const SWEEP_SECS: u64 = 1800;
 
 #[derive(Debug)]
@@ -128,8 +126,8 @@ fn gid(v: &serde_json::Value) -> Option<u64> {
     v.as_str()?.rsplit('/').next()?.parse().ok()
 }
 
-/// The job-count query's answer: failed jobs of the pipeline itself, and
-/// (child, all, finished, failed) for each child pipeline.
+/// Parses the GraphQL job-count response: parent failed count and
+/// `(child_id, total, done, failed)` for each child pipeline.
 fn parse_counts(v: &serde_json::Value) -> Option<(u32, Vec<(u64, u32, u32, u32)>)> {
     let pipeline = &v["data"]["project"]["pipeline"];
     let nodes = pipeline["downstream"]["nodes"].as_array()?;
@@ -141,9 +139,9 @@ fn parse_counts(v: &serde_json::Value) -> Option<(u32, Vec<(u64, u32, u32, u32)>
     Some((count(pipeline, "failed"), children))
 }
 
-/// The same answer's running and waiting jobs: those of the pipeline itself,
-/// and of each child pipeline. Trigger jobs are left out: they "run" for as
-/// long as their child pipeline does.
+/// Parses running and pending jobs from the GraphQL response for the parent
+/// and each child pipeline. Bridge/trigger jobs are excluded since they stay
+/// running for the entire duration of their child pipeline.
 fn parse_active(v: &serde_json::Value) -> Option<(Active, Vec<(u64, Active)>)> {
     fn active(n: &serde_json::Value) -> Active {
         let jobs = |key: &str| n[key]["nodes"].as_array().into_iter().flatten();
@@ -171,22 +169,21 @@ fn parse_active(v: &serde_json::Value) -> Option<(Active, Vec<(u64, Active)>)> {
     Some((active(pipeline), nodes.iter().filter_map(|n| Some((gid(&n["id"])?, active(n)))).collect()))
 }
 
-/// What a request for the end of a job's log came back with.
+/// Result of requesting the tail of a job log.
 #[derive(Debug, PartialEq)]
 enum Tail {
-    /// The bytes, and whether they are not the whole log.
+    /// Log bytes and whether they represent a partial tail (not the start of the log).
     Read(Vec<u8>, bool),
-    /// The whole log instead of its end, and too much of it to take. GitLab
-    /// does that until it has archived the log, some time after the job.
+    /// GitLab ignored the Range header and returned a full log larger than `LOG_WINDOW`.
+    /// This happens until GitLab archives the log after job completion.
     NotYet,
-    /// Nothing that will become a log excerpt.
+    /// No usable log is available (e.g., 404 or non-text response).
     Nothing,
 }
 
-/// Whether an answer to a request for the last `LOG_WINDOW` bytes of a log can
-/// be read (`Some(true)`), may be readable later (`Some(false)`) or never.
-/// `text`: the content type is plain text; a private project answers with
-/// its sign-in page.
+/// Classifies a range-request response for the last `LOG_WINDOW` bytes:
+/// `Some(true)` to read now, `Some(false)` to retry later, or `None` to skip.
+/// `text` indicates `text/plain` (private projects redirect to an HTML login page).
 fn log_answer(status: u16, text: bool, length: Option<u64>) -> Option<bool> {
     match (status, text, length) {
         (200 | 206, true, Some(n)) if n <= LOG_WINDOW => Some(true),
@@ -240,9 +237,9 @@ impl Client {
 }
 
 impl Client {
-    /// The last `LOG_WINDOW` bytes of a job's log. This is the address behind
-    /// GitLab's "raw log" button: unlike the API's it needs no token for a
-    /// public project, and it honors range requests once the log is archived.
+    /// Fetches the last `LOG_WINDOW` bytes of a job's raw log. Unlike the API
+    /// trace endpoint, the web raw-log URL requires no token on public projects
+    /// and supports HTTP Range requests once archived.
     fn log_tail(&mut self, shared: &Shared, job: u64) -> Result<Tail, Error> {
         std::thread::sleep(self.gap.saturating_sub(self.last.elapsed()));
         let req = self.agent.get(format!("{}/{job}/raw", self.jobs)).header("Range", format!("bytes=-{LOG_WINDOW}"));
@@ -255,7 +252,7 @@ impl Client {
         if status == 429 || status >= 500 {
             return Err(Error::Http(status, header("retry-after").and_then(|v| v.parse().ok())));
         }
-        // A whole log may be huge, so it is not read: the headers decide.
+        // Check headers before reading the body to avoid downloading huge unarchived logs.
         let text = header("content-type").map_or(false, |v| v.starts_with("text/plain"));
         let length = header("content-length").and_then(|v| v.parse::<u64>().ok());
         match log_answer(status, text, length) {
@@ -295,10 +292,10 @@ pub struct Poller {
     shared: Arc<Shared>,
     client: Client,
     backoff: u64,
-    /// Job counts are an extra; if GraphQL is unavailable say so once.
+    /// Tracks whether we have already logged a GraphQL unavailability warning.
     counts_warned: bool,
     last_log: Instant,
-    /// The job whose log failed to load last, and how often in a row.
+    /// Last job ID whose log fetch failed and its consecutive failure count.
     log_failures: (u64, u8),
 }
 
@@ -328,8 +325,8 @@ impl Poller {
     pub fn run(mut self) {
         let poll = Duration::from_secs(self.shared.cfg.poll);
         let mut next_list = Instant::now();
-        // Until a fresh start has loaded the pipelines, every excerpt file
-        // would look like a leftover.
+        // Delay the first sweep on a cold start so existing excerpt files are not
+        // deleted before pipelines have been loaded.
         let fresh = self.shared.state.lock().unwrap().pipelines.is_empty();
         let mut next_sweep = Instant::now() + Duration::from_secs(if fresh { SWEEP_SECS } else { 0 });
         loop {
@@ -354,7 +351,7 @@ impl Poller {
             let task = {
                 let mut st = self.shared.state.lock().unwrap();
                 let task = st.next_task(time::now(), self.shared.cfg.refresh);
-                // Logs are an extra and do not count as detail still loading.
+                // Log excerpt fetches are low-priority and excluded from the detail backlog.
                 let detail = !matches!(task, None | Some(Task::Log { .. }));
                 self.shared.backlog.store(st.backlog() + detail as usize, Ordering::Relaxed);
                 task
@@ -511,7 +508,7 @@ impl Poller {
                         .collect();
                     shared.state.lock().unwrap().apply_bridges(id, list);
                 }
-                // Without counts nothing would say when to re-read the failed jobs.
+                // If GraphQL counts failed, fall back to fetching failed jobs directly.
                 let jobs = jobs || (counts && !self.job_counts(id, going));
                 if jobs {
                     let (list, truncated) = self.failed_jobs(id)?;
@@ -548,9 +545,8 @@ impl Poller {
         Ok(())
     }
 
-    /// Fetches the end of a failed job's log and writes the excerpt to the
-    /// site. Returns whether there is one now, or `None` if the log cannot be
-    /// read yet.
+    /// Fetches a failed job's log tail and writes the excerpt file.
+    /// Returns `Ok(Some(true/false))` once resolved, or `Ok(None)` to retry later.
     fn excerpt(&mut self, job: u64) -> Result<Option<bool>, Error> {
         let shared = self.shared.clone();
         let cfg = &shared.cfg;
@@ -558,7 +554,7 @@ impl Poller {
             Some((j, stack)) => (j.name.clone(), j.stage.clone(), j.reason.clone(), stack.map(str::to_string)),
             None => return Ok(Some(false)),
         };
-        // An excerpt written by a previous run is as good as a new one.
+        // Reuse an excerpt already written on disk by a previous run.
         let path = cfg.out_dir.join(render::excerpt_path(cfg, job));
         if path.exists() {
             return Ok(Some(true));
@@ -593,8 +589,8 @@ impl Poller {
         Ok(Some(true))
     }
 
-    /// Makes the excerpt files and the state agree: files of jobs that are no
-    /// longer listed as failed go, and so do records of files that are gone.
+    /// Reconciles excerpt files on disk with in-memory state, deleting obsolete
+    /// files and dropping records for missing files.
     fn sweep_excerpts(&mut self) {
         let cfg = &self.shared.cfg;
         let on = cfg.excerpt > 0;
@@ -627,13 +623,11 @@ impl Poller {
         }
     }
 
-    /// Job counts of one pipeline and all its children, in a single request.
-    /// For a pipeline that is still `going` the same request also asks which
-    /// jobs are running and which are waiting for a runner. GitLab lists at
-    /// most 100 of each per pipeline, in no useful order: with more than that
-    /// running in one stack, the longest-running ones may be missed.
-    /// Returns false if the counts could not be had; that is logged once and
-    /// the caller falls back to reading the failed jobs directly.
+    /// Fetches job counts for a pipeline and all its children in one GraphQL query.
+    /// When `going` is true, also queries running and pending jobs (GitLab caps
+    /// these at 100 per pipeline in arbitrary order, so very large stacks may
+    /// omit the longest-running job). Returns false on failure so the caller can
+    /// fall back to fetching failed jobs directly.
     fn job_counts(&mut self, pipeline: u64, going: bool) -> bool {
         let shared = self.shared.clone();
         let active = if going {
@@ -752,10 +746,10 @@ mod tests {
         // The end of an archived log, or a short log in full.
         assert_eq!(log_answer(206, true, Some(LOG_WINDOW)), Some(true));
         assert_eq!(log_answer(200, true, Some(60748)), Some(true));
-        // Not archived yet: the whole log although only its end was asked for.
+        // Unarchived log: server ignored Range and returned the full log.
         assert_eq!(log_answer(200, true, Some(71249)), Some(false));
         assert_eq!(log_answer(200, true, None), Some(false));
-        // The sign-in page of a private project, a job that is gone.
+        // HTML login page (private project), missing job, or missing content length.
         assert_eq!(log_answer(200, false, Some(9000)), None);
         assert_eq!(log_answer(404, true, Some(20)), None);
         assert_eq!(log_answer(206, true, None), None);

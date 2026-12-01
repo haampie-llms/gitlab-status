@@ -1,10 +1,9 @@
-//! Looks up GitHub's `owner:branch` label of mirrored pull requests, so pages
-//! can show whose branch a pipeline belongs to. The mirror's branch names only
-//! carry the PR number.
+//! Fetches GitHub `owner:branch` labels for mirrored pull requests, since
+//! mirrored GitLab branch names only include the PR number and branch name.
 //!
-//! Works without a token inside GitHub's limit of 60 requests an hour: many
-//! missing labels are fetched 100 at a time from the pull request list, a few
-//! with one request each, and every answer (including "no such PR") is kept.
+//! Designed to work within GitHub's unauthenticated rate limit (60 req/hr):
+//! bulk backfills fetch 100 PRs per page, small gaps use single-PR lookups,
+//! and all results (including 404s) are cached.
 
 use crate::{log, time, Shared};
 use serde::Deserialize;
@@ -12,7 +11,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// List pages read at most in one go (100 pull requests each, newest first).
+/// Maximum number of PR list pages to fetch in one pass (100 PRs per page).
 const MAX_PAGES: u32 = 20;
 
 #[derive(Deserialize)]
@@ -29,7 +28,7 @@ struct Pull {
 
 enum Error {
     NotFound,
-    /// Come back in this many seconds (rate limit, network trouble).
+    /// Backoff duration in seconds (rate limit or transient network error).
     Wait(u64),
 }
 
@@ -112,7 +111,7 @@ fn lookup(shared: &Shared, client: &Client, mut missing: BTreeSet<u64>) -> Resul
         shared.render.notify();
     };
     if missing.len() > 3 {
-        // Anything with a pipeline in our window was updated within it.
+        // Stop paging once updated_at falls outside our retention window.
         let oldest = time::now() - shared.cfg.retention - 86400;
         for page in 1..=MAX_PAGES {
             let path = format!("/pulls?state=all&sort=updated&direction=desc&per_page=100&page={page}");
@@ -140,7 +139,7 @@ fn lookup(shared: &Shared, client: &Client, mut missing: BTreeSet<u64>) -> Resul
     for number in missing {
         let label = match client.get(&format!("/pulls/{number}")) {
             Ok(body) => serde_json::from_str::<Pull>(&body).ok().and_then(|p| p.head.label).unwrap_or_default(),
-            // Not a pull request (test branches use made-up numbers): remember that too.
+            // Cache 404s too (test branches sometimes use non-existent PR numbers).
             Err(Error::NotFound) => String::new(),
             Err(Error::Wait(secs)) => return Err(secs),
         };

@@ -1,9 +1,9 @@
 //! Optional receiver for GitLab webhooks (Pipeline events and Job events).
 //!
-//! Polling alone is complete; webhooks only make it faster: a job event updates
-//! the failed-job list directly, a pipeline event updates the status and wakes
-//! the poller to fetch the details. Meant to sit behind nginx on localhost, so
-//! it handles one small request per connection, one at a time.
+//! Polling alone is sufficient; webhooks only reduce latency. Job events update
+//! the failed-job list directly, and pipeline events update status and wake the
+//! poller to fetch details. Intended to run behind nginx on localhost, handling
+//! one request per connection sequentially.
 
 use crate::state::{Info, Job};
 use crate::{log, time, Shared};
@@ -72,7 +72,7 @@ fn read_request(stream: &mut TcpStream, secret: &str) -> Result<Vec<u8>, (u16, &
             length = value.parse::<usize>().ok();
         }
     }
-    // Compare without an early exit so timing does not leak the secret.
+    // Constant-time comparison to avoid leaking the secret via timing.
     let token = token.unwrap_or("").as_bytes();
     let diff = token.len() ^ secret.len()
         | token.iter().zip(secret.as_bytes()).fold(0, |d, (a, b)| d | (a ^ b) as usize);
@@ -95,7 +95,7 @@ fn read_request(stream: &mut TcpStream, secret: &str) -> Result<Vec<u8>, (u16, &
     Ok(body)
 }
 
-/// Applies one event. `None` if the payload is not a GitLab event at all.
+/// Applies a single webhook event. Returns `None` for unrecognized payloads.
 pub fn apply(shared: &Shared, body: &[u8]) -> Option<bool> {
     let v: Value = serde_json::from_slice(body).ok()?;
     let kind = v["object_kind"].as_str()?;

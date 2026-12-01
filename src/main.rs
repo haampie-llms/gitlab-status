@@ -1,6 +1,5 @@
-//! gitlab-status: mirrors the status of a GitLab project's recent pipelines
-//! into static HTML files, so that "which jobs failed for my PR" is one small
-//! file served by nginx instead of a dozen slow GitLab pages.
+//! gitlab-status: mirrors recent GitLab pipeline status into static HTML and
+//! plain-text files served by nginx.
 
 mod excerpt;
 mod github;
@@ -55,13 +54,13 @@ pub struct Config {
     pub poll: u64,
     pub refresh: i64,
     pub gap: Duration,
-    /// Bytes of a failed job's log to keep as an excerpt; 0 for none.
+    /// Maximum bytes of a failed job's log to keep as an excerpt (0 disables excerpts).
     pub excerpt: usize,
     pub hook_secret: Option<String>,
     pub hook_listen: String,
 }
 
-/// A wake-up flag: `notify` is remembered until the next `wait`.
+/// Latched wake-up signal: `notify` is preserved until the next `wait`.
 #[derive(Default)]
 pub struct Signal {
     flag: Mutex<bool>,
@@ -84,7 +83,7 @@ impl Signal {
 pub struct Shared {
     pub cfg: Config,
     pub state: Mutex<State>,
-    /// Wakes the poller when a webhook queued work.
+    /// Wakes the poller when a webhook queues work.
     pub wake: Signal,
     /// Wakes the renderer when pages may be out of date.
     pub render: Signal,
@@ -180,7 +179,7 @@ fn load(cfg: &Config) -> State {
     state
 }
 
-/// Writes the snapshot once a minute while things change.
+/// Periodically writes the state snapshot when changes occur.
 fn save_loop(shared: &Shared, path: PathBuf) {
     let mut saved = u64::MAX;
     loop {
