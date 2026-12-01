@@ -225,6 +225,10 @@ pub struct State {
     /// written to the site, false if there is none to be had.
     #[serde(default)]
     pub excerpts: BTreeMap<u64, bool>,
+    /// Failed jobs whose log could not be read yet: when to try again, and
+    /// how often that has happened.
+    #[serde(default)]
+    pub excerpt_retry: BTreeMap<u64, (i64, u8)>,
     /// Whether log excerpts are wanted at all.
     #[serde(skip)]
     pub want_excerpts: bool,
@@ -237,6 +241,11 @@ pub struct State {
     #[serde(skip)]
     pub version: u64,
 }
+
+/// A log that cannot be read yet is tried again after this many seconds, then
+/// after twice as long each time: seven tries cover 21 hours.
+const EXCERPT_RETRY_SECS: i64 = 600;
+const EXCERPT_RETRIES: u8 = 7;
 
 /// `pr8031_some/branch` -> (8031, "some/branch"): the naming scheme of the
 /// GitHub -> GitLab mirror.
@@ -303,6 +312,10 @@ fn set_parent_status(p: &mut Pipeline, status: &str) {
 impl State {
     /// Call after deserializing a snapshot.
     pub fn reindex(&mut self) {
+        // A restart gives jobs without an excerpt another chance: the reason
+        // may have been a passing one, or ours.
+        self.excerpts.retain(|_, have| *have);
+        self.excerpt_retry.clear();
         if let Some(task) = self.inflight.take() {
             self.requeue(task);
         }
@@ -716,7 +729,7 @@ impl State {
             }
         }
         let Some((_, parent, child)) = stale else {
-            if let Some(job) = self.next_excerpt() {
+            if let Some(job) = self.next_excerpt(now) {
                 return Some(Task::Log { job });
             }
             // Nothing else to do: sizes of pipelines that finished before we
@@ -763,12 +776,28 @@ impl State {
     }
 
     /// The next failed job whose log has not been looked at. Nothing marks it
-    /// as taken: it stays next until `set_excerpt` records an outcome.
-    fn next_excerpt(&self) -> Option<u64> {
+    /// as taken: it stays next until `set_excerpt` records an outcome, or
+    /// `defer_excerpt` puts it off.
+    fn next_excerpt(&self, now: i64) -> Option<u64> {
         if !self.want_excerpts {
             return None;
         }
-        self.failed_jobs().map(|(_, _, j)| j.id).find(|id| !self.excerpts.contains_key(id))
+        let waiting = |id: &u64| self.excerpt_retry.get(id).map_or(false, |(at, _)| *at > now);
+        self.failed_jobs().map(|(_, _, j)| j.id).find(|id| !self.excerpts.contains_key(id) && !waiting(id))
+    }
+
+    /// The job's log cannot be read yet: try again later. Returns false once
+    /// that has happened too often; the job is then recorded as having no
+    /// excerpt.
+    pub fn defer_excerpt(&mut self, job: u64, now: i64) -> bool {
+        let tries = self.excerpt_retry.get(&job).map_or(0, |(_, tries)| *tries);
+        self.version += 1;
+        if tries >= EXCERPT_RETRIES {
+            self.set_excerpt(job, false);
+            return false;
+        }
+        self.excerpt_retry.insert(job, (now + (EXCERPT_RETRY_SECS << tries), tries + 1));
+        true
     }
 
     /// A failed job and the name of its stack, if it is in a child pipeline.
@@ -780,6 +809,7 @@ impl State {
     pub fn set_excerpt(&mut self, job: u64, have: bool) {
         let ref_ = self.failed_jobs().find(|(_, _, j)| j.id == job).map(|(p, _, _)| p.ref_.clone());
         self.excerpts.insert(job, have);
+        self.excerpt_retry.remove(&job);
         self.version += 1;
         if let (Some(ref_), true) = (ref_, have) {
             self.touch(&ref_);
@@ -1076,6 +1106,31 @@ mod tests {
         assert_eq!(s.next_task(1000, 60), Some(Task::Log { job: 6 }));
         assert!(s.apply_job_event(11, job(8, "zlib"), "running"));
         assert_eq!(s.failed_job_ids(), HashSet::from([4, 6, 7]));
+
+        // A log that cannot be read yet is put off, for longer every time,
+        // and other work goes on meanwhile.
+        assert!(s.defer_excerpt(6, 1000));
+        assert_eq!(s.next_task(1599, 60), None);
+        assert_eq!(s.next_task(1600, 60), Some(Task::Log { job: 6 }));
+        assert!(s.defer_excerpt(6, 1600));
+        assert_eq!(s.next_task(2799, 60), None);
+        assert_eq!(s.next_task(2800, 60), Some(Task::Log { job: 6 }));
+        // In the end it is given up on.
+        let mut now = 2800;
+        for _ in 2..EXCERPT_RETRIES {
+            assert!(s.defer_excerpt(6, now));
+            now = s.excerpt_retry[&6].0;
+        }
+        assert_eq!(now, 2800 + (4 + 8 + 16 + 32 + 64) * 600);
+        assert!(!s.defer_excerpt(6, now) && s.excerpts[&6] == false && s.excerpt_retry.is_empty());
+        assert_eq!(s.next_task(now, 60), None);
+        // A restart gives jobs without an excerpt another chance.
+        s.reindex();
+        assert_eq!(s.excerpts, BTreeMap::from([(4, true), (5, true)]));
+        while matches!(s.next_task(now, 60), Some(Task::Parent { .. })) {
+            s.done();
+        }
+        assert_eq!(s.inflight, Some(Task::Log { job: 7 }));
     }
 
     #[test]

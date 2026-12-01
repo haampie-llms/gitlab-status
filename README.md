@@ -100,7 +100,10 @@ requests and writes files.
    two things specific to Spack's CI taken out: the padding in install paths
    and the instructions for reproducing a build. Without that mark (the job died
    before its script, or the log hit GitLab's size limit) it is the end of
-   the log.
+   the log. Until GitLab has archived a log, which happens some time after
+   the job, it ignores the range and sends the whole log. A log longer than
+   64 KB is then not read but asked for again later: after 10 minutes, then
+   at doubling intervals for most of a day.
 5. **Render.** Pages of the affected pull request are regenerated and written
    as `page.html` and `page.txt`, each with a `.gz` twin that nginx serves
    through `gzip_static`. Files are replaced atomically and only when their

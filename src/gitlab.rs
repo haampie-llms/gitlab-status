@@ -171,6 +171,31 @@ fn parse_active(v: &serde_json::Value) -> Option<(Active, Vec<(u64, Active)>)> {
     Some((active(pipeline), nodes.iter().filter_map(|n| Some((gid(&n["id"])?, active(n)))).collect()))
 }
 
+/// What a request for the end of a job's log came back with.
+#[derive(Debug, PartialEq)]
+enum Tail {
+    /// The bytes, and whether they are not the whole log.
+    Read(Vec<u8>, bool),
+    /// The whole log instead of its end, and too much of it to take. GitLab
+    /// does that until it has archived the log, some time after the job.
+    NotYet,
+    /// Nothing that will become a log excerpt.
+    Nothing,
+}
+
+/// Whether an answer to a request for the last `LOG_WINDOW` bytes of a log can
+/// be read (`Some(true)`), may be readable later (`Some(false)`) or never.
+/// `text`: the content type is plain text; a private project answers with
+/// its sign-in page.
+fn log_answer(status: u16, text: bool, length: Option<u64>) -> Option<bool> {
+    match (status, text, length) {
+        (200 | 206, true, Some(n)) if n <= LOG_WINDOW => Some(true),
+        // The range was ignored, and the log is long or of unknown length.
+        (200, true, _) => Some(false),
+        _ => None,
+    }
+}
+
 fn json<T: serde::de::DeserializeOwned>(body: &str) -> Result<T, Error> {
     serde_json::from_str(body).map_err(|e| Error::Other(format!("unexpected JSON: {e}")))
 }
@@ -215,11 +240,10 @@ impl Client {
 }
 
 impl Client {
-    /// The last `LOG_WINDOW` bytes of a job's log and whether that is not the
-    /// whole log, or `None` if the log cannot be had. This is the address
-    /// behind GitLab's "raw log" button: unlike the API's it needs no token
-    /// for a public project, and it honors range requests.
-    fn log_tail(&mut self, shared: &Shared, job: u64) -> Result<Option<(Vec<u8>, bool)>, Error> {
+    /// The last `LOG_WINDOW` bytes of a job's log. This is the address behind
+    /// GitLab's "raw log" button: unlike the API's it needs no token for a
+    /// public project, and it honors range requests once the log is archived.
+    fn log_tail(&mut self, shared: &Shared, job: u64) -> Result<Tail, Error> {
         std::thread::sleep(self.gap.saturating_sub(self.last.elapsed()));
         let req = self.agent.get(format!("{}/{job}/raw", self.jobs)).header("Range", format!("bytes=-{LOG_WINDOW}"));
         shared.requests.fetch_add(1, Ordering::Relaxed);
@@ -231,12 +255,13 @@ impl Client {
         if status == 429 || status >= 500 {
             return Err(Error::Http(status, header("retry-after").and_then(|v| v.parse().ok())));
         }
-        // A private project answers with its sign-in page; a server that
-        // ignores the range sends the whole log, which may be huge.
+        // A whole log may be huge, so it is not read: the headers decide.
         let text = header("content-type").map_or(false, |v| v.starts_with("text/plain"));
         let length = header("content-length").and_then(|v| v.parse::<u64>().ok());
-        if !matches!(status, 200 | 206) || !text || length.map_or(true, |n| n > LOG_WINDOW) {
-            return Ok(None);
+        match log_answer(status, text, length) {
+            Some(true) => {}
+            Some(false) => return Ok(Tail::NotYet),
+            None => return Ok(Tail::Nothing),
         }
         let partial = header("content-range").map_or(false, |v| !v.starts_with("bytes 0-"));
         let body = resp
@@ -245,7 +270,7 @@ impl Client {
             .limit(LOG_WINDOW)
             .read_to_vec()
             .map_err(|e| Error::Other(e.to_string()))?;
-        Ok(Some((body, partial)))
+        Ok(Tail::Read(body, partial))
     }
 
     fn query(&mut self, shared: &Shared, query: &str) -> Result<String, Error> {
@@ -499,7 +524,13 @@ impl Poller {
             }
             Task::Log { job } => {
                 let have = match self.excerpt(job) {
-                    Ok(have) => have,
+                    Ok(Some(have)) => have,
+                    Ok(None) => {
+                        if !shared.state.lock().unwrap().defer_excerpt(job, time::now()) {
+                            log(&format!("no log excerpt for job {job}: GitLab keeps sending the whole log"));
+                        }
+                        return Ok(());
+                    }
                     Err(e @ Error::Http(429, _)) => return Err(e),
                     Err(e) => {
                         let tries = if self.log_failures.0 == job { self.log_failures.1 + 1 } else { 1 };
@@ -518,28 +549,31 @@ impl Poller {
     }
 
     /// Fetches the end of a failed job's log and writes the excerpt to the
-    /// site. Returns whether there is one now.
-    fn excerpt(&mut self, job: u64) -> Result<bool, Error> {
+    /// site. Returns whether there is one now, or `None` if the log cannot be
+    /// read yet.
+    fn excerpt(&mut self, job: u64) -> Result<Option<bool>, Error> {
         let shared = self.shared.clone();
         let cfg = &shared.cfg;
         let (name, stage, reason, stack) = match shared.state.lock().unwrap().failed_job(job) {
             Some((j, stack)) => (j.name.clone(), j.stage.clone(), j.reason.clone(), stack.map(str::to_string)),
-            None => return Ok(false),
+            None => return Ok(Some(false)),
         };
         // An excerpt written by a previous run is as good as a new one.
         let path = cfg.out_dir.join(render::excerpt_path(cfg, job));
         if path.exists() {
-            return Ok(true);
+            return Ok(Some(true));
         }
         std::thread::sleep(LOG_GAP.saturating_sub(self.last_log.elapsed()));
         let result = self.client.log_tail(&shared, job);
         self.last_log = Instant::now();
-        let Some((raw, partial)) = result? else {
-            return Ok(false);
+        let (raw, partial) = match result? {
+            Tail::Read(raw, partial) => (raw, partial),
+            Tail::NotYet => return Ok(None),
+            Tail::Nothing => return Ok(Some(false)),
         };
         let (kind, text) = excerpt::extract(&raw, partial, cfg.excerpt);
         if text.is_empty() {
-            return Ok(false);
+            return Ok(Some(false));
         }
         let place = match stack {
             Some(stack) => format!("stack {stack}, stage {stage}"),
@@ -556,7 +590,7 @@ impl Poller {
         );
         render::write(&path, &body)
             .map_err(|e| Error::Other(format!("cannot write the excerpt: {e}")))?;
-        Ok(true)
+        Ok(Some(true))
     }
 
     /// Makes the excerpt files and the state agree: files of jobs that are no
@@ -579,6 +613,7 @@ impl Poller {
             let mut st = self.shared.state.lock().unwrap();
             let failed = st.failed_job_ids();
             st.excerpts.retain(|id, have| on && failed.contains(id) && (!*have || on_disk.contains(id)));
+            st.excerpt_retry.retain(|id, _| on && failed.contains(id));
             failed
         };
         let mut removed = 0;
@@ -710,6 +745,20 @@ mod tests {
         assert_eq!(e4s.pending_since, at("2026-12-01T11:25:00Z"));
         let names: Vec<&str> = e4s.running.iter().map(|j| j.name.as_str()).collect();
         assert_eq!(names, ["llvm@21.1.0 /abc E4S", "julia@1.12.7 /kyb E4S"], "longest-running first");
+    }
+
+    #[test]
+    fn log_answers() {
+        // The end of an archived log, or a short log in full.
+        assert_eq!(log_answer(206, true, Some(LOG_WINDOW)), Some(true));
+        assert_eq!(log_answer(200, true, Some(60748)), Some(true));
+        // Not archived yet: the whole log although only its end was asked for.
+        assert_eq!(log_answer(200, true, Some(71249)), Some(false));
+        assert_eq!(log_answer(200, true, None), Some(false));
+        // The sign-in page of a private project, a job that is gone.
+        assert_eq!(log_answer(200, false, Some(9000)), None);
+        assert_eq!(log_answer(404, true, Some(20)), None);
+        assert_eq!(log_answer(206, true, None), None);
     }
 
     #[test]
