@@ -783,9 +783,8 @@ fn ref_page(st: &State, cfg: &Config, ref_: &str, pipes: &[&Pipeline]) -> String
     let links = Links { cfg };
     let text = ref_url(cfg, ref_).map(|url| format!("{url}.txt"));
     let mut out = String::with_capacity(16 << 10);
-    // The tab title leads with the state of the newest pipeline.
+    // The tab icon shows the state of the newest pipeline.
     let status = pipes.first().map(|p| p.status.as_str());
-    let lead = status.map_or(String::new(), |s| format!("{} {s} ", symbol(s)));
     // Normally one branch; the mirror names them pr<number>_<branch>.
     let mut branches: Vec<String> = Vec::new();
     for p in pipes {
@@ -798,7 +797,7 @@ fn ref_page(st: &State, cfg: &Config, ref_: &str, pipes: &[&Pipeline]) -> String
         Some((n, _)) => {
             page_start(
                 &mut out,
-                &format!("{lead}#{n} · {} GitLab CI", cfg.github_repo),
+                &format!("#{n} · {} GitLab CI", cfg.github_repo),
                 text.as_deref(),
                 status,
             );
@@ -812,7 +811,7 @@ fn ref_page(st: &State, cfg: &Config, ref_: &str, pipes: &[&Pipeline]) -> String
         None => {
             page_start(
                 &mut out,
-                &format!("{lead}{ref_} · {} GitLab CI", cfg.github_repo),
+                &format!("{ref_} · {} GitLab CI", cfg.github_repo),
                 text.as_deref(),
                 status,
             );
@@ -834,10 +833,9 @@ fn commit_page(st: &State, cfg: &Config, sha: &str, pipes: &[&Pipeline]) -> Stri
     let mut out = String::with_capacity(16 << 10);
     let text = format!("/{}/commit/{sha}.txt", cfg.github_repo);
     let status = pipes.first().map(|p| p.status.as_str());
-    let lead = status.map_or(String::new(), |s| format!("{} {s} ", symbol(s)));
     page_start(
         &mut out,
-        &format!("{lead}{} · {} GitLab CI", &sha[..10], cfg.github_repo),
+        &format!("{} · {} GitLab CI", &sha[..10], cfg.github_repo),
         Some(&text),
         status,
     );
@@ -1548,7 +1546,7 @@ mod tests {
         assert!(!html.contains("<iframe"));
         assert!(page.contains("<link rel=\"alternate\" type=\"text/plain\" href=\"/org/repo/pull/7.txt\">"));
         assert!(page.contains("wait-for-&lt;jobs&gt;"), "job names are escaped");
-        assert!(page.contains("<title>✗ failed #7 · org/repo GitLab CI</title>"));
+        assert!(page.contains("<title>#7 · org/repo GitLab CI</title>"));
         assert!(page.contains("fill='%23cf222e'"), "tab icon shows the status");
         assert!(page.contains("title=\"zlib@1.3 /5ksylb6wgffwacf4sutwv6loaib2kt72 E4S\""), "full name on hover");
         let commit = commit_page(&st, &cfg, &"b".repeat(40), &pipes[..1]);
