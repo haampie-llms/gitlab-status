@@ -2,7 +2,7 @@
 //! copies for nginx's `gzip_static`. Only dirty refs are regenerated, and files
 //! are rewritten only when their content changes so ETags stay stable.
 
-use crate::state::{pr_ref, Active, Job, Pipeline, Running, State, MAX_RUNNING};
+use crate::state::{pr_ref, Active, Job, Pipeline, Running, State, Usual, MAX_RUNNING};
 use crate::{log, time, Config, Shared};
 use flate2::{write::GzEncoder, Compression};
 use std::collections::hash_map::DefaultHasher;
@@ -581,13 +581,13 @@ const USUALLY: &str = "<th title=\"How long the job usually takes: the median of
 
 /// The cells that say how long a job had been running at `at`, and how long
 /// it usually takes: the median of the earlier runs of its package in its
-/// stack, as a rough estimate, and nothing if there were none. That one is a
+/// stack, as a rough estimate, and nothing if those are too few. That one is a
 /// time of the past next to a current one, so it is dimmed and its header and
 /// tooltip say what it is. The running time has a `!` in front if it is
 /// clearly longer (`Usual::exceeded`), which is a hint and worded as one: the
 /// runs are few, and are not all of the same build.
 fn running_for(st: &State, stack: &str, job: &Running, at: i64) -> String {
-    let usual = st.usual(stack, &job.name);
+    let usual = st.usual(stack, &job.name).filter(Usual::enough);
     let mark = usual.filter(|u| u.exceeded(at - job.started)).map(|u| {
         format!(
             "<abbr class=\"slow\" title=\"Unusually long: the last {} runs of this package in this stack took {} (median). \
@@ -598,8 +598,8 @@ fn running_for(st: &State, stack: &str, job: &Running, at: i64) -> String {
     });
     let usually = match usual {
         Some(u) => format!(
-            "<td class=\"num other\" title=\"Median of {} of this package in this stack\">{}</td>",
-            plural(u.runs, "earlier run"),
+            "<td class=\"num other\" title=\"Median of {} earlier runs of this package in this stack\">{}</td>",
+            u.runs,
             took(u.median)
         ),
         None => "<td class=\"num\"></td>".into(),
@@ -615,7 +615,7 @@ fn running_for(st: &State, stack: &str, job: &Running, at: i64) -> String {
 /// The same in plain text, to go after the running time of the job: how long
 /// it usually takes in parentheses, led by a `!` if the job runs clearly longer.
 fn usual_text(st: &State, stack: &str, job: &Running, at: i64) -> String {
-    let Some(u) = st.usual(stack, &job.name) else { return String::new() };
+    let Some(u) = st.usual(stack, &job.name).filter(Usual::enough) else { return String::new() };
     let mark = if u.exceeded(at - job.started) { "!, " } else { "" };
     format!(" ({mark}usually {})", took(u.median))
 }
@@ -2053,26 +2053,31 @@ mod tests {
         st.apply_parent(newer);
         st.apply_active(11, 1796081500, Active { running: vec![run(401, "e4s-generate", 600)], running_total: 1, ..Active::default() }, vec![]);
         assert!(index(&st, &cfg, 1796081600).contains(&format!(
-            ">10m 0s</td><td class=\"num other\" title=\"Median of 1 earlier run of this package in this stack\">10m 0s</td>\
-             <td class=\"num\"></td><td title=\"develop\"><a href=\"/org/repo/commit/{}\"><code>develop</code></a> \
+            ">10m 0s</td><td class=\"num\"></td><td class=\"num\"></td><td title=\"develop\"><a href=\"/org/repo/commit/{}\"><code>develop</code></a> \
              <span class=\"other\">(earlier pipeline)</span></td><td title=\"\"></td><td title=\"e4s-generate\">",
             "a".repeat(40)
         )));
         assert!(index_text(&st, &cfg, 1796081600)
-            .contains("\ndevelop parent pipeline: 401 e4s-generate, 10m 0s (usually 10m 0s) (older pipeline 11)\n#9 hep: 302 "));
+            .contains("\ndevelop parent pipeline: 401 e4s-generate, 10m 0s (older pipeline 11)\n#9 hep: 302 "));
         st.remove(15);
         st.apply_active(11, 1796081500, Active::default(), vec![]);
 
         // How long a job usually takes is next to its time: the median of the earlier runs of its package
         // in its stack, dimmed, as it is not a time of this job.
         let runs = |took: &[(u64, u32)]| crate::state::Runs { last: 1796081000, took: took.to_vec() };
-        st.durations.insert("hep root".into(), runs(&[(1, 500)]));
-        let usually = ">1m 15s</td><td class=\"num other\" title=\"Median of 1 earlier run of this package in this stack\">8m 20s</td>";
+        // Two runs do not say what is usual, which takes as many as marking a job does.
+        let pr9_text = |st: &State| ref_text(st, &cfg, &Elsewhere::new(st), "pr9_wip", &[&st.pipelines[&13]]);
+        st.durations.insert("hep root".into(), runs(&[(1, 400), (2, 500)]));
+        st.durations.insert("hep llvm".into(), runs(&[(1, 3000), (2, 4000)]));
+        let (page, html) = (pr9(&st), index(&st, &cfg, 1796081600));
+        assert!(!page.contains("Median of") && !html.contains("Median of") && !page.contains("Unusually"));
+        assert!(!pr9_text(&st).contains("usually") && !index_text(&st, &cfg, 1796081600).contains("usually"));
+        st.durations.get_mut("hep root").unwrap().took.push((3, 600));
+        let usually = ">1m 15s</td><td class=\"num other\" title=\"Median of 3 earlier runs of this package in this stack\">8m 20s</td>";
         let (page, html) = (pr9(&st), index(&st, &cfg, 1796081600));
         assert!(page.contains(usually) && html.contains(usually));
-        assert!(!page.contains("Unusually") && page.contains(">2h 14m</td><td class=\"num\"></td>"), "llvm has no earlier runs");
+        assert!(!page.contains("Unusually") && page.contains(">2h 14m</td><td class=\"num\"></td>"), "llvm has two runs");
         let note = "302 root@6.36 /x HEP, 1m 15s (usually 8m 20s)\n";
-        let pr9_text = |st: &State| ref_text(st, &cfg, &Elsewhere::new(st), "pr9_wip", &[&st.pipelines[&13]]);
         assert!(pr9_text(&st).contains(note) && index_text(&st, &cfg, 1796081600).contains(note));
 
         // A job that runs clearly longer than that gets a mark as well.

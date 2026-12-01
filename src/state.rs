@@ -53,8 +53,9 @@ const MAX_RUNS: usize = 9;
 /// A job that ended between two looks at its pipeline further apart than this
 /// (the service was down, say) is not timed.
 const MAX_GAP: i64 = 900;
-/// Fewest earlier runs to call a job slow, and the margin it has to exceed
-/// them by: the end of a run is only known to within a few minutes.
+/// Fewest earlier runs to say how long a job usually takes, and the margin a
+/// slow job has to exceed that by: the end of a run is only known to within a
+/// few minutes.
 const MIN_RUNS: usize = 3;
 const SLACK: i64 = 600;
 
@@ -75,12 +76,19 @@ pub struct Usual {
 }
 
 impl Usual {
+    /// Whether the runs are enough to say how long the job usually takes. One
+    /// or two are not: a time shown next to a job has to be one that the job
+    /// can be held against, so it takes as many runs as calling the job slow.
+    pub fn enough(&self) -> bool {
+        self.runs >= MIN_RUNS
+    }
+
     /// Whether a job that has been running for `secs` takes clearly longer
     /// than before: over twice the median. The longest earlier run is not
     /// looked at, as a single odd one (a job that hung and was retried, say)
     /// would hide every slow job after it.
     pub fn exceeded(&self, secs: i64) -> bool {
-        self.runs >= MIN_RUNS && secs > 2 * self.median + SLACK
+        self.enough() && secs > 2 * self.median + SLACK
     }
 }
 
@@ -1215,7 +1223,8 @@ mod tests {
         assert_eq!((usual.median, usual.runs), (3400, MAX_RUNS));
         // Slow is more than twice the median, with a margin; one long run does not change that.
         assert!(!usual.exceeded(6800 + SLACK) && usual.exceeded(6801 + SLACK));
-        assert!(!Usual { runs: MIN_RUNS - 1, ..usual }.exceeded(99999));
+        let few = Usual { runs: MIN_RUNS - 1, ..usual };
+        assert!(usual.enough() && !few.enough() && !few.exceeded(99999));
         s.durations.get_mut("e4s root").unwrap().took.remove(0);
         assert_eq!(s.usual("e4s", "root@6 /mno E4S").map(|u| (u.median, u.runs)), Some((3450, 8)));
         record(&mut s.durations, "e4s", &[], [&run(110, "root@6 /mno E4S", 0)].into_iter(), 3400, 3400);

@@ -76,7 +76,7 @@ dim it, in a column of its own. A running job is marked with a `!` when it
 **runs unusually long**: more than twice that median. This is a rough hint that
 a job may be stuck, not a finding. The earlier runs are at most nine, they are
 matched by package name only, so they can be builds of another version or with
-other variants, and a package needs three of them before any job is marked.
+other variants, and a package needs three of them before either is shown.
 
 The site uses plain HTML and CSS with automatic light/dark mode and a 60-second
 meta refresh. The only JavaScript is a one-liner that fetches `/sync.txt` into
