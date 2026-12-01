@@ -126,6 +126,10 @@ fn gid(v: &serde_json::Value) -> Option<u64> {
     v.as_str()?.rsplit('/').next()?.parse().ok()
 }
 
+/// GitLab counts the jobs of a connection up to this many, and answers one
+/// more than this for any larger number.
+pub const COUNT_LIMIT: u32 = 1000;
+
 /// Parses the GraphQL job-count response: parent failed count and
 /// `(child_id, total, done, failed)` for each child pipeline.
 fn parse_counts(v: &serde_json::Value) -> Option<(u32, Vec<(u64, u32, u32, u32)>)> {
@@ -134,7 +138,17 @@ fn parse_counts(v: &serde_json::Value) -> Option<(u32, Vec<(u64, u32, u32, u32)>
     let count = |n: &serde_json::Value, key: &str| n[key]["count"].as_u64().unwrap_or(0) as u32;
     let children = nodes
         .iter()
-        .filter_map(|n| Some((gid(&n["id"])?, count(n, "total"), count(n, "done"), count(n, "failed"))))
+        .filter_map(|n| {
+            // `totalJobs` is not limited, but includes retried attempts.
+            let total = (n["totalJobs"].as_u64().unwrap_or(0) as u32).saturating_sub(count(n, "retried"));
+            let done = match (count(n, "done"), count(n, "todo")) {
+                (done, _) if done <= COUNT_LIMIT => done,
+                (_, todo) if todo <= COUNT_LIMIT => total.saturating_sub(todo),
+                // Over 1,000 jobs finished and over 1,000 to go: a lower bound.
+                (done, _) => done,
+            };
+            Some((gid(&n["id"])?, total, done, count(n, "failed")))
+        })
         .collect();
     Some((count(pipeline, "failed"), children))
 }
@@ -624,6 +638,10 @@ impl Poller {
     }
 
     /// Fetches job counts for a pipeline and all its children in one GraphQL query.
+    /// A count of more than 1,000 jobs is not available as such, so the total is
+    /// `totalJobs` less the retried attempts, and the finished jobs are counted
+    /// directly or as the total less the unfinished ones, whichever GitLab counts
+    /// in full.
     /// When `going` is true, also queries running and pending jobs (GitLab caps
     /// these at 100 per pipeline in arbitrary order, so very large stacks may
     /// omit the longest-running job). Returns false on failure so the caller can
@@ -640,9 +658,11 @@ impl Poller {
         let query = format!(
             "{{ project(fullPath: {}) {{ pipeline(id: \"gid://gitlab/Ci::Pipeline/{pipeline}\") {{ \
              failed: jobs(retried: false, statuses: [FAILED]) {{ count }} {active}\
-             downstream(first: 100) {{ nodes {{ id \
-             total: jobs(retried: false) {{ count }} \
+             downstream(first: 100) {{ nodes {{ id totalJobs \
+             retried: jobs(retried: true) {{ count }} \
              done: jobs(retried: false, statuses: [SUCCESS, FAILED, CANCELED, SKIPPED]) {{ count }} \
+             todo: jobs(retried: false, statuses: [CREATED, WAITING_FOR_RESOURCE, WAITING_FOR_CALLBACK, \
+             PREPARING, PENDING, RUNNING, CANCELING, MANUAL, SCHEDULED]) {{ count }} \
              failed: jobs(retried: false, statuses: [FAILED]) {{ count }} {active}}} }} }} }} }}",
             serde_json::Value::from(shared.cfg.project.as_str()),
         );
@@ -703,14 +723,39 @@ mod tests {
     #[test]
     fn job_counts() {
         let body = r#"{"data":{"project":{"pipeline":{"failed":{"count":1},"downstream":{"nodes":[
-            {"id":"gid://gitlab/Ci::Pipeline/1960383","total":{"count":151},"done":{"count":2},"failed":{"count":0}},
-            {"id":"gid://gitlab/Ci::Pipeline/1960330","total":{"count":20},"done":{"count":20},"failed":{"count":3}}]}}}}}"#;
+            {"id":"gid://gitlab/Ci::Pipeline/1960383","totalJobs":153,"retried":{"count":2},
+             "done":{"count":2},"todo":{"count":149},"failed":{"count":0}},
+            {"id":"gid://gitlab/Ci::Pipeline/1960330","totalJobs":20,"retried":{"count":0},
+             "done":{"count":20},"todo":{"count":0},"failed":{"count":3}}]}}}}}"#;
         let v = |body: &str| serde_json::from_str::<serde_json::Value>(body).unwrap();
         assert_eq!(parse_counts(&v(body)), Some((1, vec![(1960383, 151, 2, 0), (1960330, 20, 20, 3)])));
         assert_eq!(parse_counts(&v(r#"{"data":{"project":{"pipeline":null}}}"#)), None);
         assert_eq!(parse_counts(&v(r#"{"errors":[{"message":"nope"}]}"#)), None);
         // Without the running and waiting jobs in the answer there are none.
         assert_eq!(parse_active(&v(body)).unwrap().1[0], (1960383, Active::default()));
+    }
+
+    #[test]
+    fn job_counts_over_the_limit() {
+        // GitLab answers 1001 for any count over 1,000.
+        let counts = |total: u32, retried: u32, done: u32, todo: u32| {
+            let body = format!(
+                r#"{{"data":{{"project":{{"pipeline":{{"failed":{{"count":0}},"downstream":{{"nodes":[
+                {{"id":"gid://gitlab/Ci::Pipeline/7","totalJobs":{total},"retried":{{"count":{retried}}},
+                 "done":{{"count":{done}}},"todo":{{"count":{todo}}},"failed":{{"count":13}}}}]}}}}}}}}}}"#
+            );
+            let (_, children) = parse_counts(&serde_json::from_str(&body).unwrap()).unwrap();
+            (children[0].1, children[0].2)
+        };
+        // Few finished: counted directly, however many are left.
+        assert_eq!(counts(1252, 0, 1, 1001), (1252, 1));
+        // Many finished: the total less what is left, with retried attempts in neither.
+        assert_eq!(counts(1860, 3, 1001, 646), (1857, 1211));
+        assert_eq!(counts(1857, 0, 1001, 0), (1857, 1857));
+        // Exactly at the limit nothing is cut off.
+        assert_eq!(counts(1000, 0, 1000, 0), (1000, 1000));
+        // Both over the limit: at least this many are finished.
+        assert_eq!(counts(2500, 0, 1001, 1001), (2500, 1001));
     }
 
     #[test]
@@ -721,7 +766,7 @@ mod tests {
                 {"id":"gid://gitlab/Ci::Build/8","name":"hep-generate","kind":"BUILD","startedAt":"2026-12-01T11:27:10Z"}]},
             "pending":{"count":0,"nodes":[]},
             "downstream":{"nodes":[{"id":"gid://gitlab/Ci::Pipeline/30",
-                "total":{"count":225},"done":{"count":0},"failed":{"count":0},
+                "totalJobs":225,"retried":{"count":0},"done":{"count":0},"todo":{"count":225},"failed":{"count":0},
                 "running":{"count":3,"nodes":[
                     {"id":"gid://gitlab/Ci::Build/12","name":"julia@1.12.7 /kyb E4S","kind":"BUILD","startedAt":"2026-12-01T11:38:22Z"},
                     {"id":"gid://gitlab/Ci::Build/11","name":"llvm@21.1.0 /abc E4S","kind":"BUILD","startedAt":"2026-12-01T09:12:00Z"},

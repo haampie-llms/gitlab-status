@@ -313,6 +313,15 @@ impl State {
         if let Some(task) = self.inflight.take() {
             self.requeue(task);
         }
+        // Counts of over 1,000 jobs used to be stored as 1,001, the most GitLab
+        // counts to: ask for the size of a finished pipeline that has one again.
+        let cut = crate::gitlab::COUNT_LIMIT + 1;
+        for p in self.pipelines.values_mut() {
+            let mut children = p.stacks.iter().filter_map(|s| s.child.as_ref());
+            if children.any(|c| c.jobs_total == cut || c.jobs_done == cut) {
+                p.counted = false;
+            }
+        }
         self.child_parent.clear();
         for p in self.pipelines.values() {
             for c in p.stacks.iter().filter_map(|s| s.child.as_ref()) {
@@ -1038,6 +1047,13 @@ mod tests {
         assert_eq!(s.next_task(1010, 60), None);
         assert_eq!(s.next_task(1020, 60), size(10));
         assert_eq!(s.next_task(1040, 60), None);
+
+        // A size cut off at GitLab's counting limit is asked for again after a restart.
+        s.apply_counts(10, 0, vec![(11, 1001, 1001, 0)]);
+        s.apply_counts(20, 0, vec![(21, 40, 40, 0)]);
+        s.reindex();
+        assert_eq!(s.next_task(1060, 60), size(10));
+        assert_eq!(s.next_task(1080, 60), None);
     }
 
     #[test]
