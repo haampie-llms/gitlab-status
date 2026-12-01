@@ -24,7 +24,8 @@ host of this site leads to its CI status.
 | `/<owner>/<repo>/pull/<number>` (also `…/files`, `…/checks`) | newest pipeline of a pull request, its failed jobs, and earlier pipelines |
 | `/<owner>/<repo>/commit/<sha>`, `/<owner>/<repo>/pull/<number>/commits/<sha>` | the same for one commit: the PR head, or the merge commit CI ran on |
 | `/<owner>/<repo>/tree/<branch>` | the same for a branch that is not a pull request |
-| `/status.json` | time of the last sync, queue length, request and error counters |
+| `/sync.txt` | one line: time of the last sync and what is still loading |
+| `/status.json` | the same with queue length, request and error counters |
 | `/llms.txt` | a description of the above for agents |
 
 Every page exists twice: as plain HTML for browsers, and as plain text for
@@ -49,8 +50,11 @@ older pipelines:
 job log: https://gitlab.spack.io/spack/spack-packages/-/jobs/<id>/raw
 ```
 
-The pages are plain HTML and CSS without JavaScript. They reload themselves
-once a minute and follow the system's light or dark mode.
+The pages are plain HTML and CSS. They reload themselves once a minute and
+follow the system's light or dark mode. The only script is one line that loads
+`/sync.txt` into the footer, so the time of the last sync is current without
+every page being rewritten at every poll; without JavaScript the footer is a
+link to that file.
 
 ## How it works
 

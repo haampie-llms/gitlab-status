@@ -248,8 +248,8 @@ col.jobs { width: 5.5em; } col.count { width: 7em; }
 col.stacks { width: 11em; } col.time { width: 9em; } col.id { width: 6em; }
 col.stack { width: 17em; } col.stage { width: 10.5em; } col.reason { width: 17em; }
 col.log { width: 5.5em; }
-footer { margin-top: 3em; padding-top: 0.8em; border-top: 1px solid var(--line); }
-iframe { border: 0; width: 100%; height: 1.6em; }
+footer { margin-top: 3em; padding-top: 0.8em; border-top: 1px solid var(--line);
+  color: var(--dim); font-size: small; }
 .success { color: var(--ok); }
 .failed { color: var(--bad); font-weight: bold; }
 .running { color: var(--run); }
@@ -300,12 +300,16 @@ fn page_start(out: &mut String, title: &str, text: Option<&str>, status: Option<
 }
 
 /// Every page ends with a footer saying when the data was last synced. That
-/// line is a tiny page of its own, so it stays current without regenerating
-/// every page.
+/// line is a file of its own, so it stays current without regenerating every
+/// page; the one script on the site fetches it. Without JavaScript the footer
+/// is a link to the same file.
+const PAGE_END: &str = "<footer id=\"sync\"><a href=\"/sync.txt\">sync status</a></footer>\n\
+<script>fetch(\"/sync.txt\").then(r => r.ok && r.text()).then(t => { \
+if (t) document.getElementById(\"sync\").textContent = t })</script>\n\
+</body>\n</html>\n";
+
 fn page_end(out: &mut String) {
-    out.push_str(
-        "<footer><iframe src=\"/sync.html\" title=\"sync status\"></iframe></footer>\n</body>\n</html>\n",
-    );
+    out.push_str(PAGE_END);
 }
 
 struct Links<'a> {
@@ -1115,7 +1119,7 @@ fn llms_txt(cfg: &Config) -> String {
          - /{repo}/commit/<40-character sha>: the same for a commit (PR head or CI merge commit)\n\
          - /{repo}/tree/<branch>: the same for a branch such as develop\n\
          - /: latest pipeline of every branch, one line each\n\
-         - /status.json: time of the last sync with GitLab\n\n\
+         - /sync.txt: time of the last sync with GitLab, one line (/status.json has more)\n\n\
          Failed job lines start with the GitLab job id. Raw log of a job: \
          {url}/{project}/-/jobs/<id>/raw\n",
         repo = cfg.github_repo,
@@ -1129,25 +1133,17 @@ fn sync_line(shared: &Shared) -> String {
     let host = shared.cfg.gitlab_url.split("://").last().unwrap_or("");
     let synced = shared.synced.load(Ordering::Relaxed);
     let backlog = shared.backlog.load(Ordering::Relaxed);
-    let mut out = String::from(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
-         <meta name=\"color-scheme\" content=\"light dark\">\n\
-         <meta http-equiv=\"refresh\" content=\"20\">\n<title>sync status</title>\n\
-         <style>\nbody { font-family: sans-serif; font-size: small; margin: 0; background: #fff; color: #656d76; }\n\
-         @media (prefers-color-scheme: dark) { body { background: #0d1117; color: #8b949e; } }\n\
-         </style>\n\
-         </head>\n<body>\n",
-    );
+    let mut out = String::new();
     if synced == 0 {
-        let _ = write!(out, "Not synced with {} yet.", Esc(host));
+        let _ = write!(out, "Not synced with {host} yet.");
     } else {
         let iso = time::iso(synced);
-        let _ = write!(out, "Last synced with {} at {} {} UTC.", Esc(host), &iso[..10], &iso[11..19]);
+        let _ = write!(out, "Last synced with {host} at {} {} UTC.", &iso[..10], &iso[11..19]);
     }
     if backlog > 0 {
         let _ = write!(out, " Still loading details of {}.", plural(backlog, "pipeline"));
     }
-    out.push_str("\n</body>\n</html>\n");
+    out.push('\n');
     out
 }
 
@@ -1244,7 +1240,7 @@ pub fn pass(shared: &Shared, site: &mut Site) {
         files.push(("404.txt".into(), format!("no GitLab CI pipeline for this URL in the last {days} days\n")));
         files.push(("llms.txt".into(), llms_txt(cfg)));
     }
-    files.push(("sync.html".into(), sync_line(shared)));
+    files.push(("sync.txt".into(), sync_line(shared)));
     files.push(("status.json".into(), status_json(shared, pipelines, children)));
     for (rel, body) in &files {
         site.put(rel, body);
@@ -1475,9 +1471,9 @@ mod tests {
              <td>11-30 23:23</td><td class=\"num\"></td></tr>",
             "a".repeat(40)
         )));
-        let end = "<footer><iframe src=\"/sync.html\" title=\"sync status\"></iframe></footer>\n</body>\n</html>";
-        assert!(page.trim_end().ends_with(end) && html.trim_end().ends_with(end));
-        assert_eq!(html.matches("<iframe").count(), 1);
+        assert!(page.ends_with(PAGE_END) && html.ends_with(PAGE_END));
+        assert_eq!(html.matches("<script").count(), 1, "the footer's fetch is the only script");
+        assert!(!html.contains("<iframe"));
         assert!(page.contains("<link rel=\"alternate\" type=\"text/plain\" href=\"/org/repo/pull/7.txt\">"));
         assert!(page.contains("wait-for-&lt;jobs&gt;"), "job names are escaped");
         assert!(page.contains("<title>✗ failed #7 · org/repo GitLab CI</title>"));
