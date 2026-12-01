@@ -21,7 +21,7 @@ host of this site leads to its CI status.
 | URL | Shows |
 | --- | --- |
 | `/` | latest pipeline of every branch (running, finished in the last 24 hours, older) with its size in jobs and what failed |
-| `/<owner>/<repo>/pull/<number>` (also `…/files`, `…/checks`) | newest pipeline of a pull request, its failed jobs, and earlier pipelines |
+| `/<owner>/<repo>/pull/<number>` (also `…/files`, `…/checks`) | newest pipeline of a pull request, its failed jobs, what it is busy with while it runs, and earlier pipelines |
 | `/<owner>/<repo>/commit/<sha>`, `/<owner>/<repo>/pull/<number>/commits/<sha>` | the same for one commit: the PR head, or the merge commit CI ran on |
 | `/<owner>/<repo>/tree/<branch>` | the same for a branch that is not a pull request |
 | `/<owner>/<repo>/job/<id>` (also `….txt`) | the end of a failed job's log, where the error usually is; text only |
@@ -44,13 +44,28 @@ hep:
   26040988 cuda@13.4.2 /kuvorya HEP
   26040994 perl-xml-parser@2.59 /hpndkgd HEP
 radiuss:
-  26043043 cuda@12.9.1 /atjzd5s RADIUSS
+  26043043 cuda@12.9.1 /atjzd5s RADIUSS (also fails in develop, #8009)
 stacks: 18 running, 1 pending
+43 jobs running, 7 waiting for a runner (longest: 6m 3s), as of 2026-11-30 23:40 UTC
+longest-running jobs:
+  e4s: 26041377 llvm@21.1.0 /x4vmrnu E4S, 44m 10s
+  hep: 26040512 root@6.36.04 /b2kq7ea HEP, 31m 2s
 older pipelines:
   1960182 failed, 2026-11-30 22:50 UTC, 10 failed jobs
 end of a job's log: /spack/spack-packages/job/<id>.txt
 full log: https://gitlab.spack.io/spack/spack-packages/-/jobs/<id>/raw
 ```
+
+A failed job that **also fails elsewhere** says so: in the newest pipeline of
+`develop` or of other pull requests, which usually means the change at hand did
+not break it. Job names contain the hash of the spec, so this is the very same
+build. While the newest pipeline of a branch is still running, its last
+finished one counts too.
+
+A pipeline that is still running lists its **longest-running jobs** (builds of
+llvm or paraview take hours) and how many jobs are waiting for a runner, with
+the time this was read: a pipeline with nothing running and a queue is held up
+by runners, not by a build.
 
 The pages are plain HTML and CSS. They reload themselves once a minute and
 follow the system's light or dark mode. The only script is one line that loads
@@ -72,7 +87,10 @@ requests and writes files.
    returns the job counts (all, finished, failed) of all its child pipelines.
    That gives the progress shown on the pages, and it tells which child
    pipelines have new failures, so failed jobs are only read again where the
-   count changed.
+   count changed. The same query returns the jobs that are running, with
+   their start time, and those waiting for a runner. GitLab lists at most 100
+   of each per child pipeline, so with more than that running in one stack
+   the longest-running job may be missed.
 4. **Log excerpts.** When nothing else is waiting, the end of each failed
    job's log is fetched once, at most one every two seconds: a range request
    for the last 64 KB. The last lines of a log are usually not the error but
@@ -116,7 +134,9 @@ failed jobs per week):
   and 48 child pipelines running, the daemon made 72 requests in five minutes,
   about one every four seconds: two list requests per poll, one count query per
   running pipeline every 5 minutes, and a few requests for each pipeline that
-  changed, and one for the log of each job that failed. A fresh start costs
+  changed, and one for the log of each job that failed. Asking for the
+  running jobs as well made the count query slower, about 1.7 instead of 1.2
+  seconds, with an answer of up to 16 KB. A fresh start costs
   roughly 1,300 requests spread over ten minutes, followed by the logs of the
   week's failed jobs at one every two seconds.
   `REFRESH_SECS` and `POLL_SECS` set the pace; webhooks make most of the

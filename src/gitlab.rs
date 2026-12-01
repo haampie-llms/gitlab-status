@@ -8,7 +8,7 @@
 //! The end of each failed job's log is fetched once, when nothing else is
 //! waiting, and an excerpt of it is written to the site.
 
-use crate::state::{Bridge, Info, Job, Task};
+use crate::state::{Active, Bridge, Info, Job, Running, Task, MAX_RUNNING};
 use crate::{excerpt, log, render, time, Shared};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -130,8 +130,7 @@ fn gid(v: &serde_json::Value) -> Option<u64> {
 
 /// The job-count query's answer: failed jobs of the pipeline itself, and
 /// (child, all, finished, failed) for each child pipeline.
-fn parse_counts(body: &str) -> Option<(u32, Vec<(u64, u32, u32, u32)>)> {
-    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+fn parse_counts(v: &serde_json::Value) -> Option<(u32, Vec<(u64, u32, u32, u32)>)> {
     let pipeline = &v["data"]["project"]["pipeline"];
     let nodes = pipeline["downstream"]["nodes"].as_array()?;
     let count = |n: &serde_json::Value, key: &str| n[key]["count"].as_u64().unwrap_or(0) as u32;
@@ -140,6 +139,36 @@ fn parse_counts(body: &str) -> Option<(u32, Vec<(u64, u32, u32, u32)>)> {
         .filter_map(|n| Some((gid(&n["id"])?, count(n, "total"), count(n, "done"), count(n, "failed"))))
         .collect();
     Some((count(pipeline, "failed"), children))
+}
+
+/// The same answer's running and waiting jobs: those of the pipeline itself,
+/// and of each child pipeline. Trigger jobs are left out: they "run" for as
+/// long as their child pipeline does.
+fn parse_active(v: &serde_json::Value) -> Option<(Active, Vec<(u64, Active)>)> {
+    fn active(n: &serde_json::Value) -> Active {
+        let jobs = |key: &str| n[key]["nodes"].as_array().into_iter().flatten();
+        let triggers = |key: &str| jobs(key).filter(|j| j["kind"] == "BRIDGE").count() as u64;
+        let count = |key: &str| n[key]["count"].as_u64().unwrap_or(0).saturating_sub(triggers(key)) as u32;
+        let mut running: Vec<Running> = jobs("running")
+            .filter(|j| j["kind"] != "BRIDGE")
+            .filter_map(|j| {
+                let started = j["startedAt"].as_str().and_then(time::parse)?;
+                Some(Running { id: gid(&j["id"])?, name: j["name"].as_str()?.to_string(), started })
+            })
+            .collect();
+        running.sort_by_key(|j| (j.started, j.id));
+        running.truncate(MAX_RUNNING);
+        let queued = jobs("pending").filter(|j| j["kind"] != "BRIDGE").filter_map(|j| j["queuedAt"].as_str());
+        Active {
+            running,
+            running_total: count("running"),
+            pending: count("pending"),
+            pending_since: queued.filter_map(time::parse).min().unwrap_or(0),
+        }
+    }
+    let pipeline = &v["data"]["project"]["pipeline"];
+    let nodes = pipeline["downstream"]["nodes"].as_array()?;
+    Some((active(pipeline), nodes.iter().filter_map(|n| Some((gid(&n["id"])?, active(n)))).collect()))
 }
 
 fn json<T: serde::de::DeserializeOwned>(body: &str) -> Result<T, Error> {
@@ -420,8 +449,8 @@ impl Poller {
         let shared = self.shared.clone();
         match task {
             Task::Parent { id, commit, bridges, jobs, counts } => {
-                let sha = match shared.state.lock().unwrap().pipelines.get(&id) {
-                    Some(p) => p.sha.clone(),
+                let (sha, going) = match shared.state.lock().unwrap().pipelines.get(&id) {
+                    Some(p) => (p.sha.clone(), !matches!(p.status.as_str(), "success" | "failed" | "canceled" | "skipped")),
                     None => return Ok(()),
                 };
                 if commit && is_sha(&sha) {
@@ -458,7 +487,7 @@ impl Poller {
                     shared.state.lock().unwrap().apply_bridges(id, list);
                 }
                 // Without counts nothing would say when to re-read the failed jobs.
-                let jobs = jobs || (counts && !self.job_counts(id));
+                let jobs = jobs || (counts && !self.job_counts(id, going));
                 if jobs {
                     let (list, truncated) = self.failed_jobs(id)?;
                     shared.state.lock().unwrap().apply_jobs(id, None, list, truncated);
@@ -564,23 +593,40 @@ impl Poller {
     }
 
     /// Job counts of one pipeline and all its children, in a single request.
-    /// Returns false if they could not be had; that is logged once and the
-    /// caller falls back to reading the failed jobs directly.
-    fn job_counts(&mut self, pipeline: u64) -> bool {
+    /// For a pipeline that is still `going` the same request also asks which
+    /// jobs are running and which are waiting for a runner. GitLab lists at
+    /// most 100 of each per pipeline, in no useful order: with more than that
+    /// running in one stack, the longest-running ones may be missed.
+    /// Returns false if the counts could not be had; that is logged once and
+    /// the caller falls back to reading the failed jobs directly.
+    fn job_counts(&mut self, pipeline: u64, going: bool) -> bool {
         let shared = self.shared.clone();
+        let active = if going {
+            "running: jobs(retried: false, statuses: [RUNNING], first: 100) \
+             { count nodes { id name kind startedAt } } \
+             pending: jobs(retried: false, statuses: [PENDING], first: 100) { count nodes { kind queuedAt } } "
+        } else {
+            ""
+        };
         let query = format!(
             "{{ project(fullPath: {}) {{ pipeline(id: \"gid://gitlab/Ci::Pipeline/{pipeline}\") {{ \
-             failed: jobs(retried: false, statuses: [FAILED]) {{ count }} \
+             failed: jobs(retried: false, statuses: [FAILED]) {{ count }} {active}\
              downstream(first: 100) {{ nodes {{ id \
              total: jobs(retried: false) {{ count }} \
              done: jobs(retried: false, statuses: [SUCCESS, FAILED, CANCELED, SKIPPED]) {{ count }} \
-             failed: jobs(retried: false, statuses: [FAILED]) {{ count }} }} }} }} }} }}",
+             failed: jobs(retried: false, statuses: [FAILED]) {{ count }} {active}}} }} }} }} }}",
             serde_json::Value::from(shared.cfg.project.as_str()),
         );
         let result = self.client.query(&shared, &query);
-        match result.as_deref().map(parse_counts) {
+        let at = time::now();
+        let answer = result.as_deref().map(|body| serde_json::from_str::<serde_json::Value>(body).ok());
+        match answer.as_ref().map(|v| v.as_ref().and_then(parse_counts)) {
             Ok(Some((own_failed, counts))) => {
-                shared.state.lock().unwrap().apply_counts(pipeline, own_failed, counts);
+                let mut st = shared.state.lock().unwrap();
+                st.apply_counts(pipeline, own_failed, counts);
+                if let (true, Some((own, children))) = (going, answer.ok().flatten().as_ref().and_then(parse_active)) {
+                    st.apply_active(pipeline, at, own, children);
+                }
                 true
             }
             Ok(None) | Err(_) => {
@@ -630,9 +676,40 @@ mod tests {
         let body = r#"{"data":{"project":{"pipeline":{"failed":{"count":1},"downstream":{"nodes":[
             {"id":"gid://gitlab/Ci::Pipeline/1960383","total":{"count":151},"done":{"count":2},"failed":{"count":0}},
             {"id":"gid://gitlab/Ci::Pipeline/1960330","total":{"count":20},"done":{"count":20},"failed":{"count":3}}]}}}}}"#;
-        assert_eq!(parse_counts(body), Some((1, vec![(1960383, 151, 2, 0), (1960330, 20, 20, 3)])));
-        assert_eq!(parse_counts(r#"{"data":{"project":{"pipeline":null}}}"#), None);
-        assert_eq!(parse_counts(r#"{"errors":[{"message":"nope"}]}"#), None);
+        let v = |body: &str| serde_json::from_str::<serde_json::Value>(body).unwrap();
+        assert_eq!(parse_counts(&v(body)), Some((1, vec![(1960383, 151, 2, 0), (1960330, 20, 20, 3)])));
+        assert_eq!(parse_counts(&v(r#"{"data":{"project":{"pipeline":null}}}"#)), None);
+        assert_eq!(parse_counts(&v(r#"{"errors":[{"message":"nope"}]}"#)), None);
+        // Without the running and waiting jobs in the answer there are none.
+        assert_eq!(parse_active(&v(body)).unwrap().1[0], (1960383, Active::default()));
+    }
+
+    #[test]
+    fn active_jobs() {
+        let body = r#"{"data":{"project":{"pipeline":{"failed":{"count":0},
+            "running":{"count":2,"nodes":[
+                {"id":"gid://gitlab/Ci::Bridge/7","name":"e4s-build","kind":"BRIDGE","startedAt":"2026-12-01T10:00:00Z"},
+                {"id":"gid://gitlab/Ci::Build/8","name":"hep-generate","kind":"BUILD","startedAt":"2026-12-01T11:27:10Z"}]},
+            "pending":{"count":0,"nodes":[]},
+            "downstream":{"nodes":[{"id":"gid://gitlab/Ci::Pipeline/30",
+                "total":{"count":225},"done":{"count":0},"failed":{"count":0},
+                "running":{"count":3,"nodes":[
+                    {"id":"gid://gitlab/Ci::Build/12","name":"julia@1.12.7 /kyb E4S","kind":"BUILD","startedAt":"2026-12-01T11:38:22Z"},
+                    {"id":"gid://gitlab/Ci::Build/11","name":"llvm@21.1.0 /abc E4S","kind":"BUILD","startedAt":"2026-12-01T09:12:00Z"},
+                    {"id":"gid://gitlab/Ci::Build/13","name":"just picked up","kind":"BUILD","startedAt":null}]},
+                "pending":{"count":34,"nodes":[
+                    {"kind":"BUILD","queuedAt":"2026-12-01T11:31:11Z"},{"kind":"BUILD","queuedAt":"2026-12-01T11:25:00Z"}]}}]}}}}}"#;
+        let v: serde_json::Value = serde_json::from_str(body).unwrap();
+        let (own, children) = parse_active(&v).unwrap();
+        let at = |s: &str| time::parse(s).unwrap();
+        // The trigger job is neither listed nor counted.
+        let generate = Running { id: 8, name: "hep-generate".into(), started: at("2026-12-01T11:27:10Z") };
+        assert_eq!(own, Active { running: vec![generate], running_total: 1, pending: 0, pending_since: 0 });
+        let (id, e4s) = &children[0];
+        assert_eq!((*id, e4s.running_total, e4s.pending), (30, 3, 34));
+        assert_eq!(e4s.pending_since, at("2026-12-01T11:25:00Z"));
+        let names: Vec<&str> = e4s.running.iter().map(|j| j.name.as_str()).collect();
+        assert_eq!(names, ["llvm@21.1.0 /abc E4S", "julia@1.12.7 /kyb E4S"], "longest-running first");
     }
 
     #[test]

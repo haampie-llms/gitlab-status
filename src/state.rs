@@ -15,6 +15,36 @@ pub struct Job {
     pub reason: String,
 }
 
+/// Running jobs kept per pipeline: the ones that have been running longest.
+pub const MAX_RUNNING: usize = 10;
+
+/// A job that was running when its pipeline was last looked at.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Running {
+    pub id: u64,
+    pub name: String,
+    pub started: i64,
+}
+
+/// What one pipeline is busy with: its running jobs and the ones waiting for
+/// a runner. A snapshot, as old as `Pipeline::active_at` of the parent says.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Active {
+    /// At most `MAX_RUNNING` jobs, longest-running first.
+    pub running: Vec<Running>,
+    /// All running jobs, listed or not.
+    pub running_total: u32,
+    /// Jobs waiting for a runner, and since when the first of them does.
+    pub pending: u32,
+    pub pending_since: i64,
+}
+
+impl Active {
+    pub fn is_empty(&self) -> bool {
+        self.running_total == 0 && self.pending == 0
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Child {
     pub id: u64,
@@ -34,6 +64,8 @@ pub struct Child {
     pub jobs_done: u32,
     #[serde(default)]
     pub jobs_failed: u32,
+    #[serde(default)]
+    pub active: Active,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -77,6 +109,12 @@ pub struct Pipeline {
     #[serde(default)]
     pub counted: bool,
     pub checked: i64,
+    /// Running and waiting jobs of the parent itself (generate jobs).
+    #[serde(default)]
+    pub active: Active,
+    /// When `active` here and in the children was read; 0 if never.
+    #[serde(default)]
+    pub active_at: i64,
 }
 
 impl Pipeline {
@@ -106,6 +144,16 @@ impl Pipeline {
             }
         }
         out
+    }
+
+    /// The parent's and the children's `active`, with the stack each belongs
+    /// to ("" for the parent). Empty unless the pipeline is still going.
+    pub fn active(&self) -> Vec<(&str, &Active)> {
+        if self.active_at == 0 || is_final(&self.status) {
+            return Vec::new();
+        }
+        let children = self.stacks.iter().filter_map(|s| Some((s.name.as_str(), &s.child.as_ref()?.active)));
+        std::iter::once(("", &self.active)).chain(children).filter(|(_, a)| !a.is_empty()).collect()
     }
 
     /// Hard failures across the parent and all children.
@@ -226,6 +274,9 @@ fn set_child_status(c: &mut Child, status: &str) {
         c.status = status.to_string();
     }
     c.jobs_dirty = wants_jobs(status);
+    if is_final(status) {
+        c.active = Active::default();
+    }
     if status == "success" {
         c.failed.clear();
         c.truncated = false;
@@ -240,6 +291,9 @@ fn set_parent_status(p: &mut Pipeline, status: &str) {
     p.jobs_dirty = wants_jobs(status);
     // Running: progress. Just finished: the final size of the pipeline.
     p.counts_dirty = is_active(status) || is_final(status);
+    if is_final(status) {
+        p.active = Active::default();
+    }
     if status == "success" {
         p.failed.clear();
         p.truncated = false;
@@ -342,6 +396,8 @@ impl State {
                         counts_dirty,
                         counted: false,
                         checked: 0,
+                        active: Active::default(),
+                        active_at: 0,
                     },
                 );
             }
@@ -496,6 +552,7 @@ impl State {
                         jobs_total: 0,
                         jobs_done: 0,
                         jobs_failed: 0,
+                        active: Active::default(),
                     }
                 }
             });
@@ -534,6 +591,33 @@ impl State {
             (c.jobs_total, c.jobs_done, c.jobs_failed) = (total, done, failed);
             if !c.truncated && c.failed.len() as u32 != failed && wants_jobs(&c.status) {
                 c.jobs_dirty = true;
+            }
+        }
+        let ref_ = p.ref_.clone();
+        if changed {
+            self.touch(&ref_);
+        }
+    }
+
+    /// What the pipeline is busy with as of `at`: the parent's own jobs and
+    /// those of its children, from the same request as the job counts.
+    pub fn apply_active(&mut self, parent: u64, at: i64, own: Active, children: Vec<(u64, Active)>) {
+        let Some(p) = self.pipelines.get_mut(&parent) else {
+            return;
+        };
+        if is_final(&p.status) {
+            return;
+        }
+        // Pages show how long jobs have been running as of `at`, so they are
+        // out of date whenever something is listed, changed or not.
+        let mut changed = p.active_at == 0 || p.active != own || !own.is_empty();
+        p.active = own;
+        p.active_at = at;
+        for (id, active) in children {
+            let child = p.stacks.iter_mut().filter_map(|s| s.child.as_mut()).find(|c| c.id == id);
+            if let Some(c) = child.filter(|c| !is_final(&c.status)) {
+                changed |= c.active != active || !active.is_empty();
+                c.active = active;
             }
         }
         let ref_ = p.ref_.clone();
@@ -871,6 +955,43 @@ mod tests {
         assert_eq!(s.prune(50), 0);
         assert_eq!(s.prune(500), 1);
         assert!(s.child_parent.is_empty());
+    }
+
+    #[test]
+    fn active_jobs() {
+        let mut s = State::default();
+        s.apply_parent(info(10, "running", 100));
+        s.apply_bridges(10, vec![bridge(1, "e4s-build", "running", Some((11, "running")))]);
+        let busy = Active {
+            running: vec![Running { id: 5, name: "llvm".into(), started: 150 }],
+            running_total: 1,
+            pending: 2,
+            pending_since: 140,
+        };
+        s.dirty_refs.clear();
+        s.apply_active(10, 200, Active::default(), vec![(11, busy.clone()), (99, busy.clone())]);
+        let p = &s.pipelines[&10];
+        assert_eq!((p.active_at, p.active()), (200, vec![("e4s", &busy)]));
+        // How long a job has been running changes with the time alone.
+        assert!(s.dirty_refs.remove("pr1_x"));
+        s.apply_active(10, 500, Active::default(), vec![(11, busy.clone())]);
+        assert!(s.dirty_refs.remove("pr1_x"));
+        // With nothing going on, a second look changes nothing.
+        s.apply_active(10, 800, Active::default(), vec![(11, Active::default())]);
+        assert!(s.dirty_refs.remove("pr1_x"));
+        s.apply_active(10, 1100, Active::default(), vec![(11, Active::default())]);
+        assert!(s.dirty_refs.is_empty());
+
+        // A finished pipeline has no running jobs, whatever was seen last.
+        s.apply_active(10, 1400, busy.clone(), vec![(11, busy.clone())]);
+        let mut child = info(11, "success", 300);
+        child.source = "parent_pipeline".into();
+        assert!(s.apply_child(child));
+        assert_eq!(s.pipelines[&10].active(), vec![("", &busy)]);
+        assert!(s.apply_parent(info(10, "failed", 400)));
+        assert!(s.pipelines[&10].active().is_empty());
+        s.apply_active(10, 1700, busy.clone(), vec![]);
+        assert!(s.pipelines[&10].active.is_empty());
     }
 
     #[test]
