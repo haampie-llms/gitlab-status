@@ -294,6 +294,7 @@ footer { margin-top: 3em; padding-top: 0.8em; border-top: 1px solid var(--line);
   background: var(--line); border-radius: 0.3em; overflow: hidden; }
 .bar > span { display: block; height: 100%; background: var(--run); }
 .bar.bad > span { background: var(--bad); }
+.slow { font-weight: bold; text-decoration: none; cursor: help; }
 .pct { display: inline-block; width: 2.6em; text-align: right; font-variant-numeric: tabular-nums; }
 ";
 
@@ -574,9 +575,34 @@ fn running_cells(links: &Links, stack: &str, job: &Running) -> String {
     )
 }
 
-/// The cell that says how long a job had been running at `at`.
-fn running_for(job: &Running, at: i64) -> String {
-    format!("<td class=\"num\" title=\"started {}\">{}</td>", when(job.started), took((at - job.started).max(0)))
+/// What is known about a job that runs clearly longer than the earlier runs of
+/// its package in its stack, in plain text; nothing for any other job. It is a
+/// hint and worded as one: the runs are few, and are not all of the same build.
+fn slow_note(st: &State, stack: &str, job: &Running, at: i64) -> Option<String> {
+    let usual = st.usual(stack, &job.name).filter(|u| u.exceeded(at - job.started))?;
+    Some(format!(
+        "the last {} runs of this package in this stack took {} at most, median {}",
+        usual.runs,
+        took(usual.longest),
+        took(usual.median)
+    ))
+}
+
+/// The cell that says how long a job had been running at `at`, with a `!` in
+/// front if that is unusually long (see `slow_note`).
+fn running_for(st: &State, stack: &str, job: &Running, at: i64) -> String {
+    let mark = slow_note(st, stack, job, at).map(|note| {
+        format!(
+            "<abbr class=\"slow\" title=\"Unusually long: {note}. A rough hint: those were not all the same build as this one.\">\
+             !</abbr> "
+        )
+    });
+    format!(
+        "<td class=\"num\" title=\"started {}\">{}{}</td>",
+        when(job.started),
+        mark.unwrap_or_default(),
+        took((at - job.started).max(0))
+    )
 }
 
 /// Whether the page of the pipeline's branch or PR leads with a newer pipeline.
@@ -781,7 +807,7 @@ fn detail(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, lead: &[
             // Shrink-wrap table width so durations sit close to job names.
             out.push_str("<table class=\"fit\">\n<tr><th>Stack</th><th>Job</th><th>Running for</th></tr>\n");
             for (stack, job) in &jobs {
-                let _ = write!(out, "<tr>{}{}</tr>\n", running_cells(&links, stack, job), running_for(job, p.active_at));
+                let _ = write!(out, "<tr>{}{}</tr>\n", running_cells(&links, stack, job), running_for(st, stack, job, p.active_at));
             }
             out.push_str("</table>\n");
             let running = active_totals(&p.active()).0 as usize;
@@ -1062,7 +1088,7 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
                 let _ = write!(
                     out,
                     "<tr>{}{branch}{}</tr>\n",
-                    running_for(job, p.active_at),
+                    running_for(st, stack, job, p.active_at),
                     running_cells(&links, stack, job)
                 );
             }
@@ -1355,8 +1381,16 @@ fn pipeline_text(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, p
             out.push_str("longest-running jobs:\n");
         }
         for (stack, j) in jobs.iter().take(5) {
+            let slow = slow_note(st, stack, j, p.active_at).map(|note| format!(" (!: {note})"));
             let stack = if stack.is_empty() { "parent pipeline" } else { stack };
-            let _ = write!(out, "  {stack}: {} {}, {}\n", j.id, short_name(&j.name), took((p.active_at - j.started).max(0)));
+            let _ = write!(
+                out,
+                "  {stack}: {} {}, {}{}\n",
+                j.id,
+                short_name(&j.name),
+                took((p.active_at - j.started).max(0)),
+                slow.unwrap_or_default()
+            );
         }
     }
     hard > 0
@@ -1475,8 +1509,16 @@ fn index_text(st: &State, cfg: &Config, now: i64) -> String {
                 }
                 None => out.push_str(&p.ref_),
             }
+            let slow = slow_note(st, stack, j, p.active_at).map(|note| format!(" (!: {note})"));
             let stack = if stack.is_empty() { "parent pipeline" } else { stack };
-            let _ = write!(out, " {stack}: {} {}, {}", j.id, short_name(&j.name), took((p.active_at - j.started).max(0)));
+            let _ = write!(
+                out,
+                " {stack}: {} {}, {}{}",
+                j.id,
+                short_name(&j.name),
+                took((p.active_at - j.started).max(0)),
+                slow.unwrap_or_default()
+            );
             if superseded(st, p) {
                 let _ = write!(out, " (older pipeline {})", p.id);
             }
@@ -1503,6 +1545,8 @@ fn llms_txt(cfg: &Config) -> String {
          - /sync.txt: time of the last sync with GitLab, one line (/status.json has more)\n\n\
          Failed job lines start with the GitLab job id. \"also fails in\" names other branches and pull \
          requests whose latest pipeline fails the same job, so the pull request probably did not break it. \
+         A \"!\" after the time of a running job means that it runs clearly longer than earlier builds of the \
+         same package in that stack did, which is a rough hint that it may be stuck, not a finding. \
          {excerpt}Full log of a job: \
          {url}/{project}/-/jobs/<id>/raw\n",
         excerpt = if cfg.excerpt > 0 {
@@ -1833,6 +1877,7 @@ mod tests {
                 Active {
                     running: vec![run(301, "llvm@21.1.0 /abcdefghijklmnopqrstuvwxyz234567 HEP", 8040), run(302, "root@6.36 /x HEP", 75)],
                     running_total: 14,
+                    partial: true,
                     pending: 7,
                     pending_since: at - 1563,
                 },
@@ -1993,8 +2038,25 @@ mod tests {
         st.remove(15);
         st.apply_active(11, 1796081500, Active::default(), vec![]);
 
+        // A job that runs clearly longer than its package did before in the stack gets a mark.
+        let llvm = crate::state::Runs { last: 1796081000, took: vec![(1, 3000), (2, 4000), (3, 3600)] };
+        st.durations.insert("hep llvm".into(), llvm);
+        let mark = "<td class=\"num\" title=\"started 2026-11-30 21:12 UTC\"><abbr class=\"slow\" title=\"Unusually long: the last 3 runs \
+                    of this package in this stack took 1h 6m at most, median 1h 0m. A rough hint: those were not all \
+                    the same build as this one.\">!</abbr> 2h 14m</td>";
+        let (page, html) = (pr9(&st), index(&st, &cfg, 1796081600));
+        assert!(page.contains(mark) && html.contains(mark));
+        assert_eq!(page.matches("title=\"Unusually").count(), 1, "root has no earlier runs");
+        let note = "llvm@21.1.0 /abcdefg HEP, 2h 14m (!: the last 3 runs of this package in this stack took 1h 6m \
+                    at most, median 1h 0m)\n";
+        assert!(ref_text(&st, &cfg, &Elsewhere::new(&st), "pr9_wip", &[&st.pipelines[&13]]).contains(note));
+        assert!(index_text(&st, &cfg, 1796081600).contains(note));
+        // It has taken this long before: no mark.
+        st.durations.get_mut("hep llvm").unwrap().took.push((4, 7500));
+        assert!(!pr9(&st).contains("Unusually") && !index_text(&st, &cfg, 1796081600).contains("(!"));
+
         // Nothing running, some waiting: the pipeline is held up by runners.
-        let waiting = Active { running: vec![], running_total: 0, pending: 3, pending_since: 0 };
+        let waiting = Active { pending: 3, ..Active::default() };
         st.apply_active(13, 1796081207, Active::default(), vec![(31, waiting)]);
         let page = pr9(&st);
         assert!(page.contains("UTC: no job running, 3 <abbr title=") && page.contains("</abbr>.</p>\n<h2>Stacks</h2>"));

@@ -7,7 +7,7 @@
 //! When no higher-priority tasks are pending, the poller fetches the tail of
 //! each failed job's log once and writes an excerpt to the output directory.
 
-use crate::state::{Active, Bridge, Info, Job, Running, Task, MAX_RUNNING};
+use crate::state::{Active, Bridge, Info, Job, Running, Task};
 use crate::{excerpt, log, render, time, Shared};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -169,11 +169,11 @@ fn parse_active(v: &serde_json::Value) -> Option<(Active, Vec<(u64, Active)>)> {
             })
             .collect();
         running.sort_by_key(|j| (j.started, j.id));
-        running.truncate(MAX_RUNNING);
         let queued = jobs("pending").filter(|j| j["kind"] != "BRIDGE").filter_map(|j| j["queuedAt"].as_str());
         Active {
             running,
             running_total: count("running"),
+            partial: n["running"]["count"].as_u64().unwrap_or(0) > jobs("running").count() as u64,
             pending: count("pending"),
             pending_since: queued.filter_map(time::parse).min().unwrap_or(0),
         }
@@ -778,7 +778,8 @@ mod tests {
         let at = |s: &str| time::parse(s).unwrap();
         // The trigger job is neither listed nor counted.
         let generate = Running { id: 8, name: "hep-generate".into(), started: at("2026-12-01T11:27:10Z") };
-        assert_eq!(own, Active { running: vec![generate], running_total: 1, pending: 0, pending_since: 0 });
+        assert_eq!(own, Active { running: vec![generate], running_total: 1, ..Active::default() });
+        assert!(!children[0].1.partial, "all three running jobs are listed");
         let (id, e4s) = &children[0];
         assert_eq!((*id, e4s.running_total, e4s.pending), (30, 3, 34));
         assert_eq!(e4s.pending_since, at("2026-12-01T11:25:00Z"));

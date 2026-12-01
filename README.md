@@ -69,6 +69,13 @@ pending queue is blocked on runners rather than a slow build. The overview lists
 the ten longest-running jobs of all running pipelines together, below the table
 of running pipelines, to show at a glance which builds hold runners the longest.
 
+A running job is marked with a `!` when it **runs unusually long**: more than
+twice the median of the earlier runs of the same package in the same stack, and
+longer than every one of them. This is a rough hint that a job may be stuck, not
+a finding. The earlier runs are at most nine, they are matched by package name
+only, so they can be builds of another version or with other variants, and a
+package needs three of them before any job is marked.
+
 The site uses plain HTML and CSS with automatic light/dark mode and a 60-second
 meta refresh. The only JavaScript is a one-liner that fetches `/sync.txt` into
 the footer so the last-synced time stays up to date without rewriting every page
@@ -91,6 +98,10 @@ outbound HTTPS requests and writes static files to disk.
    query returns currently running jobs (with start times) and pending jobs.
    GitLab returns at most 100 of each per child pipeline, so if more than 100
    jobs are running in a single stack, the longest-running one may not appear.
+   A job that was running at one check and is absent at the next has ended in
+   between, which gives its run time to within the refresh interval without any
+   further request. These run times are what a job that runs unusually long is
+   compared with; failed and canceled jobs are not counted.
 4. **Log excerpts:** When no higher-priority detail requests are pending, the
    daemon fetches the last 64 KB of each failed job's log using an HTTP Range
    request, at most once every 2 seconds. Because the tail of a GitLab log is
@@ -111,7 +122,8 @@ outbound HTTPS requests and writes static files to disk.
 
 The daemon keeps the last 7 days of pipelines in memory and periodically writes
 a JSON snapshot so restarts resume without a full backfill. Only failed jobs are
-stored. Full logs are never stored; only the excerpts are saved on disk (about
+stored, the jobs that are running at the moment, and the run times of the last
+nine finished jobs per package and stack. Full logs are never stored; only the excerpts are saved on disk (about
 1.5 KB compressed per failed job) and cleaned up once their pipeline expires.
 
 Pull request branches are displayed in GitHub's `owner:branch` format so users
