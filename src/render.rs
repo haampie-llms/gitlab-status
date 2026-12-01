@@ -575,29 +575,49 @@ fn running_cells(links: &Links, stack: &str, job: &Running) -> String {
     )
 }
 
-/// What a job that runs clearly longer than the earlier runs of its package in
-/// its stack is compared with, in plain text; nothing for any other job. It is
-/// a hint and worded as one: the runs are few, and are not all of the same build.
-fn slow_note(st: &State, stack: &str, job: &Running, at: i64) -> Option<String> {
-    let usual = st.usual(stack, &job.name).filter(|u| u.exceeded(at - job.started))?;
-    Some(format!("the last {} runs of this package in this stack took {} (median)", usual.runs, took(usual.median)))
-}
+/// The header of the column that `running_for` adds after the running time.
+const USUALLY: &str = "<th title=\"How long the job usually takes: the median of the earlier runs of its package \
+                       in the stack. A rough estimate: those were not all the same build as this one.\">Usually</th>";
 
-/// The cell that says how long a job had been running at `at`, with a `!` in
-/// front if that is unusually long (see `slow_note`).
+/// The cells that say how long a job had been running at `at`, and how long
+/// it usually takes: the median of the earlier runs of its package in its
+/// stack, as a rough estimate, and nothing if there were none. That one is a
+/// time of the past next to a current one, so it is dimmed and its header and
+/// tooltip say what it is. The running time has a `!` in front if it is
+/// clearly longer (`Usual::exceeded`), which is a hint and worded as one: the
+/// runs are few, and are not all of the same build.
 fn running_for(st: &State, stack: &str, job: &Running, at: i64) -> String {
-    let mark = slow_note(st, stack, job, at).map(|note| {
+    let usual = st.usual(stack, &job.name);
+    let mark = usual.filter(|u| u.exceeded(at - job.started)).map(|u| {
         format!(
-            "<abbr class=\"slow\" title=\"Unusually long: {note}. A rough hint: those were not all the same build as this one.\">\
-             !</abbr> "
+            "<abbr class=\"slow\" title=\"Unusually long: the last {} runs of this package in this stack took {} (median). \
+             A rough hint: those were not all the same build as this one.\">!</abbr> ",
+            u.runs,
+            took(u.median)
         )
     });
+    let usually = match usual {
+        Some(u) => format!(
+            "<td class=\"num other\" title=\"Median of {} of this package in this stack\">{}</td>",
+            plural(u.runs, "earlier run"),
+            took(u.median)
+        ),
+        None => "<td class=\"num\"></td>".into(),
+    };
     format!(
-        "<td class=\"num\" title=\"started {}\">{}{}</td>",
+        "<td class=\"num\" title=\"started {}\">{}{}</td>{usually}",
         when(job.started),
         mark.unwrap_or_default(),
         took((at - job.started).max(0))
     )
+}
+
+/// The same in plain text, to go after the running time of the job: how long
+/// it usually takes in parentheses, led by a `!` if the job runs clearly longer.
+fn usual_text(st: &State, stack: &str, job: &Running, at: i64) -> String {
+    let Some(u) = st.usual(stack, &job.name) else { return String::new() };
+    let mark = if u.exceeded(at - job.started) { "!, " } else { "" };
+    format!(" ({mark}usually {})", took(u.median))
 }
 
 /// Whether the page of the pipeline's branch or PR leads with a newer pipeline.
@@ -800,7 +820,9 @@ fn detail(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, lead: &[
         let jobs = longest_running(p);
         if !jobs.is_empty() {
             // Shrink-wrap table width so durations sit close to job names.
-            out.push_str("<table class=\"fit\">\n<tr><th>Stack</th><th>Job</th><th>Running for</th></tr>\n");
+            out.push_str("<table class=\"fit\">\n<tr><th>Stack</th><th>Job</th><th>Running for</th>");
+            out.push_str(USUALLY);
+            out.push_str("</tr>\n");
             for (stack, job) in &jobs {
                 let _ = write!(out, "<tr>{}{}</tr>\n", running_cells(&links, stack, job), running_for(st, stack, job, p.active_at));
             }
@@ -1062,14 +1084,16 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
         }
         out.push_str("</table>\n");
         if running && !slow.is_empty() {
-            // The same widths as the table above up to Branch, and Stack and Job
-            // take the room of its other columns, so the two tables line up.
+            // The running time is as wide as Status of the table above, and Stack
+            // and Job take the room of its columns after Branch, so the two
+            // tables line up at both ends. The usual time comes right after the
+            // running time, to be read with it, and takes its width from Branch.
             let _ = write!(
                 out,
                 "<h3 id=\"{SLOW_ANCHOR}\">{SLOW}</h3>\n<table>\n\
-                 <colgroup><col class=\"status\"><col class=\"pr\"><col><col class=\"stack\"><col class=\"job\">\
-                 </colgroup>\n\
-                 <tr><th>Running for</th><th>PR</th><th>Branch</th><th>Stack</th><th>Job</th></tr>\n"
+                 <colgroup><col class=\"status\"><col class=\"time\"><col class=\"pr\"><col><col class=\"stack\">\
+                 <col class=\"job\"></colgroup>\n\
+                 <tr><th>Running for</th>{USUALLY}<th>PR</th><th>Branch</th><th>Stack</th><th>Job</th></tr>\n"
             );
             for (p, stack, job) in &slow {
                 // A pipeline that is not the newest of its branch has its details
@@ -1376,15 +1400,14 @@ fn pipeline_text(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, p
             out.push_str("longest-running jobs:\n");
         }
         for (stack, j) in jobs.iter().take(5) {
-            let slow = slow_note(st, stack, j, p.active_at).map(|note| format!(" (!: {note})"));
+            let usual = usual_text(st, stack, j, p.active_at);
             let stack = if stack.is_empty() { "parent pipeline" } else { stack };
             let _ = write!(
                 out,
-                "  {stack}: {} {}, {}{}\n",
+                "  {stack}: {} {}, {}{usual}\n",
                 j.id,
                 short_name(&j.name),
-                took((p.active_at - j.started).max(0)),
-                slow.unwrap_or_default()
+                took((p.active_at - j.started).max(0))
             );
         }
     }
@@ -1504,15 +1527,14 @@ fn index_text(st: &State, cfg: &Config, now: i64) -> String {
                 }
                 None => out.push_str(&p.ref_),
             }
-            let slow = slow_note(st, stack, j, p.active_at).map(|note| format!(" (!: {note})"));
+            let usual = usual_text(st, stack, j, p.active_at);
             let stack = if stack.is_empty() { "parent pipeline" } else { stack };
             let _ = write!(
                 out,
-                " {stack}: {} {}, {}{}",
+                " {stack}: {} {}, {}{usual}",
                 j.id,
                 short_name(&j.name),
-                took((p.active_at - j.started).max(0)),
-                slow.unwrap_or_default()
+                took((p.active_at - j.started).max(0))
             );
             if superseded(st, p) {
                 let _ = write!(out, " (older pipeline {})", p.id);
@@ -1540,8 +1562,10 @@ fn llms_txt(cfg: &Config) -> String {
          - /sync.txt: time of the last sync with GitLab, one line (/status.json has more)\n\n\
          Failed job lines start with the GitLab job id. \"also fails in\" names other branches and pull \
          requests whose latest pipeline fails the same job, so the pull request probably did not break it. \
-         A \"!\" after the time of a running job means that it runs clearly longer than earlier builds of the \
-         same package in that stack did, which is a rough hint that it may be stuck, not a finding. \
+         \"usually\" after the time a job has been running is how long earlier builds of the same package \
+         in that stack took (their median), a rough estimate of how long this one takes. A \"!\" in front \
+         of it means that the job runs clearly longer than that, which is a rough hint that it may be \
+         stuck, not a finding. \
          {excerpt}Full log of a job: \
          {url}/{project}/-/jobs/<id>/raw\n",
         excerpt = if cfg.excerpt > 0 {
@@ -1951,12 +1975,14 @@ mod tests {
              7 <abbr title=\"Ready to run, but no runner has picked the job up yet\">waiting for a runner</abbr> \
              (longest: 26m 3s).</p>\n"
         ));
-        // Longest-running first, with the start time on hover.
+        // Longest-running first, with the start time on hover. No earlier run is known, so no usual time.
         assert!(page.contains(
-            "<tr><th>Stack</th><th>Job</th><th>Running for</th></tr>\n\
+            "<tr><th>Stack</th><th>Job</th><th>Running for</th><th title=\"How long the job usually takes: \
+             the median of the earlier runs of its package in the stack. A rough estimate: those were not all the \
+             same build as this one.\">Usually</th></tr>\n\
              <tr><td title=\"hep\">hep</td><td title=\"llvm@21.1.0 /abcdefghijklmnopqrstuvwxyz234567 HEP\">\
              <a href=\"https://gitlab.example/grp/proj/-/jobs/301\"><code>llvm@21.1.0 /abcdefg HEP</code></a></td>\
-             <td class=\"num\" title=\"started 2026-11-30 21:12 UTC\">2h 14m</td></tr>\n\
+             <td class=\"num\" title=\"started 2026-11-30 21:12 UTC\">2h 14m</td><td class=\"num\"></td></tr>\n\
              <tr><td title=\"hep\">hep</td><td title=\"root@6.36 /x HEP\">"
         ));
         assert!(page.contains("<p class=\"sub\">These are the longest-running; 12 more running jobs are not listed.</p>"));
@@ -1993,21 +2019,24 @@ mod tests {
         st.apply_active(11, 1796081500, generate, vec![]);
         let html = index(&st, &cfg, 1796081600);
         assert!(html.contains("<p><a href=\"#running\">Running (2)</a> · <a href=\"#jobs\">Longest-running jobs</a> · "));
-        // Its first three columns are as wide as those of the pipelines above it.
+        // It starts as wide as the pipelines above it, and has the usual time next to the running time.
         assert!(html.contains(
             "</table>\n<h3 id=\"jobs\">Longest-running jobs</h3>\n<table>\n\
-             <colgroup><col class=\"status\"><col class=\"pr\"><col><col class=\"stack\"><col class=\"job\"></colgroup>\n\
-             <tr><th>Running for</th><th>PR</th><th>Branch</th><th>Stack</th><th>Job</th></tr>\n\
-             <tr><td class=\"num\" title=\"started 2026-11-30 21:12 UTC\">2h 14m</td>\
+             <colgroup><col class=\"status\"><col class=\"time\"><col class=\"pr\"><col><col class=\"stack\">\
+             <col class=\"job\"></colgroup>\n\
+             <tr><th>Running for</th><th title=\"How long the job usually takes: \
+             the median of the earlier runs of its package in the stack. A rough estimate: those were not all the \
+             same build as this one.\">Usually</th><th>PR</th><th>Branch</th><th>Stack</th><th>Job</th></tr>\n\
+             <tr><td class=\"num\" title=\"started 2026-11-30 21:12 UTC\">2h 14m</td><td class=\"num\"></td>\
              <td class=\"num\"><a href=\"/org/repo/pull/9\">#9</a></td>\
              <td title=\"wip\"><a href=\"/org/repo/pull/9\"><code>wip</code></a></td>\
              <td title=\"hep\">hep</td><td title=\"llvm@21.1.0 /abcdefghijklmnopqrstuvwxyz234567 HEP\">\
              <a href=\"https://gitlab.example/grp/proj/-/jobs/301\"><code>llvm@21.1.0 /abcdefg HEP</code></a></td></tr>\n\
-             <tr><td class=\"num\" title=\"started 2026-11-30 23:21 UTC\">10m 0s</td><td class=\"num\"></td>\
+             <tr><td class=\"num\" title=\"started 2026-11-30 23:21 UTC\">10m 0s</td><td class=\"num\"></td><td class=\"num\"></td>\
              <td title=\"develop\"><a href=\"/org/repo/tree/develop\"><code>develop</code></a></td>\
              <td title=\"\"></td><td title=\"e4s-generate\">"
         ));
-        assert!(html.contains(">1m 15s</td><td class=\"num\"><a href=\"/org/repo/pull/9\">#9</a></td>"));
+        assert!(html.contains(">1m 15s</td><td class=\"num\"></td><td class=\"num\"><a href=\"/org/repo/pull/9\">#9</a></td>"));
         assert!(html.contains("<code>root@6.36 /x HEP</code></a></td></tr>\n</table>\n<h2 id=\"recent\">"));
         let pipelines = &html[html.find("<colgroup>").unwrap()..];
         assert!(pipelines.starts_with("<colgroup><col class=\"status\"><col class=\"pr\"><col><col class=\"progress\">"));
@@ -2024,33 +2053,45 @@ mod tests {
         st.apply_parent(newer);
         st.apply_active(11, 1796081500, Active { running: vec![run(401, "e4s-generate", 600)], running_total: 1, ..Active::default() }, vec![]);
         assert!(index(&st, &cfg, 1796081600).contains(&format!(
-            ">10m 0s</td><td class=\"num\"></td><td title=\"develop\"><a href=\"/org/repo/commit/{}\"><code>develop</code></a> \
+            ">10m 0s</td><td class=\"num other\" title=\"Median of 1 earlier run of this package in this stack\">10m 0s</td>\
+             <td class=\"num\"></td><td title=\"develop\"><a href=\"/org/repo/commit/{}\"><code>develop</code></a> \
              <span class=\"other\">(earlier pipeline)</span></td><td title=\"\"></td><td title=\"e4s-generate\">",
             "a".repeat(40)
         )));
         assert!(index_text(&st, &cfg, 1796081600)
-            .contains("\ndevelop parent pipeline: 401 e4s-generate, 10m 0s (older pipeline 11)\n#9 hep: 302 "));
+            .contains("\ndevelop parent pipeline: 401 e4s-generate, 10m 0s (usually 10m 0s) (older pipeline 11)\n#9 hep: 302 "));
         st.remove(15);
         st.apply_active(11, 1796081500, Active::default(), vec![]);
 
-        // A job that runs clearly longer than its package did before in the stack gets a mark.
-        let llvm = crate::state::Runs { last: 1796081000, took: vec![(1, 3000), (2, 4000), (3, 3600)] };
-        st.durations.insert("hep llvm".into(), llvm);
+        // How long a job usually takes is next to its time: the median of the earlier runs of its package
+        // in its stack, dimmed, as it is not a time of this job.
+        let runs = |took: &[(u64, u32)]| crate::state::Runs { last: 1796081000, took: took.to_vec() };
+        st.durations.insert("hep root".into(), runs(&[(1, 500)]));
+        let usually = ">1m 15s</td><td class=\"num other\" title=\"Median of 1 earlier run of this package in this stack\">8m 20s</td>";
+        let (page, html) = (pr9(&st), index(&st, &cfg, 1796081600));
+        assert!(page.contains(usually) && html.contains(usually));
+        assert!(!page.contains("Unusually") && page.contains(">2h 14m</td><td class=\"num\"></td>"), "llvm has no earlier runs");
+        let note = "302 root@6.36 /x HEP, 1m 15s (usually 8m 20s)\n";
+        let pr9_text = |st: &State| ref_text(st, &cfg, &Elsewhere::new(st), "pr9_wip", &[&st.pipelines[&13]]);
+        assert!(pr9_text(&st).contains(note) && index_text(&st, &cfg, 1796081600).contains(note));
+
+        // A job that runs clearly longer than that gets a mark as well.
+        st.durations.insert("hep llvm".into(), runs(&[(1, 3000), (2, 4000), (3, 3600)]));
         let mark = "<td class=\"num\" title=\"started 2026-11-30 21:12 UTC\"><abbr class=\"slow\" title=\"Unusually long: the last 3 runs \
                     of this package in this stack took 1h 0m (median). A rough hint: those were not all \
-                    the same build as this one.\">!</abbr> 2h 14m</td>";
+                    the same build as this one.\">!</abbr> 2h 14m</td>\
+                    <td class=\"num other\" title=\"Median of 3 earlier runs of this package in this stack\">1h 0m</td>";
         let (page, html) = (pr9(&st), index(&st, &cfg, 1796081600));
         assert!(page.contains(mark) && html.contains(mark));
-        assert_eq!(page.matches("title=\"Unusually").count(), 1, "root has no earlier runs");
-        let note = "llvm@21.1.0 /abcdefg HEP, 2h 14m (!: the last 3 runs of this package in this stack took 1h 0m \
-                    (median))\n";
-        assert!(ref_text(&st, &cfg, &Elsewhere::new(&st), "pr9_wip", &[&st.pipelines[&13]]).contains(note));
-        assert!(index_text(&st, &cfg, 1796081600).contains(note));
+        assert_eq!(page.matches("title=\"Unusually").count(), 1, "root does not run longer than before");
+        let note = "llvm@21.1.0 /abcdefg HEP, 2h 14m (!, usually 1h 0m)\n";
+        assert!(pr9_text(&st).contains(note) && index_text(&st, &cfg, 1796081600).contains(note));
         // One run that took as long does not take the mark away, a higher median does.
         st.durations.get_mut("hep llvm").unwrap().took.extend([(4, 9000), (5, 3100)]);
         assert!(pr9(&st).contains("Unusually long: the last 5 runs of this package in this stack took 1h 0m (median)."));
         st.durations.get_mut("hep llvm").unwrap().took.extend([(6, 8000), (7, 8500)]);
         assert!(!pr9(&st).contains("Unusually") && !index_text(&st, &cfg, 1796081600).contains("(!"));
+        assert!(pr9_text(&st).contains("HEP, 2h 14m (usually 1h 6m)\n"));
 
         // Nothing running, some waiting: the pipeline is held up by runners.
         let waiting = Active { pending: 3, ..Active::default() };

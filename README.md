@@ -48,8 +48,8 @@ radiuss:
 stacks: 18 running, 1 pending
 43 jobs running, 7 waiting for a runner (longest: 6m 3s), as of 2026-11-30 23:40 UTC
 longest-running jobs:
-  e4s: 26041377 llvm@21.1.0 /x4vmrnu E4S, 44m 10s
-  hep: 26040512 root@6.36.04 /b2kq7ea HEP, 31m 2s
+  e4s: 26041377 llvm@21.1.0 /x4vmrnu E4S, 44m 10s (usually 1h 2m)
+  hep: 26040512 root@6.36.04 /b2kq7ea HEP, 31m 2s (usually 38m 40s)
 older pipelines:
   1960182 failed, 2026-11-30 22:50 UTC, 10 failed jobs
 end of a job's log: /spack/spack-packages/job/<id>.txt
@@ -69,12 +69,14 @@ pending queue is blocked on runners rather than a slow build. The overview lists
 the ten longest-running jobs of all running pipelines together, below the table
 of running pipelines, to show at a glance which builds hold runners the longest.
 
-A running job is marked with a `!` when it **runs unusually long**: more than
-twice the median of the earlier runs of the same package in the same stack.
-This is a rough hint that a job may be stuck, not
-a finding. The earlier runs are at most nine, they are matched by package name
-only, so they can be builds of another version or with other variants, and a
-package needs three of them before any job is marked.
+Next to the time a job has been running is how long it **usually takes**: the
+median of the earlier runs of the same package in the same stack, as a rough
+estimate. It is a time of the past next to a current one, so the HTML pages
+dim it, in a column of its own. A running job is marked with a `!` when it
+**runs unusually long**: more than twice that median. This is a rough hint that
+a job may be stuck, not a finding. The earlier runs are at most nine, they are
+matched by package name only, so they can be builds of another version or with
+other variants, and a package needs three of them before any job is marked.
 
 The site uses plain HTML and CSS with automatic light/dark mode and a 60-second
 meta refresh. The only JavaScript is a one-liner that fetches `/sync.txt` into
@@ -100,8 +102,9 @@ outbound HTTPS requests and writes static files to disk.
    jobs are running in a single stack, the longest-running one may not appear.
    A job that was running at one check and is absent at the next has ended in
    between, which gives its run time to within the refresh interval without any
-   further request. These run times are what a job that runs unusually long is
-   compared with; failed and canceled jobs are not counted.
+   further request. These run times say how long a job usually takes, which
+   is also what a job that runs unusually long is compared with; failed and
+   canceled jobs are not counted.
 4. **Log excerpts:** When no higher-priority detail requests are pending, the
    daemon fetches the last 64 KB of each failed job's log using an HTTP Range
    request, at most once every 2 seconds. Because the tail of a GitLab log is
