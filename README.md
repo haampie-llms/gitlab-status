@@ -20,7 +20,7 @@ this site's hostname takes you directly to its CI status.
 
 | URL | Description |
 | --- | --- |
-| `/` | Latest pipeline for every branch (running, finished in the last 24 hours, older), with job counts and failures |
+| `/` | Latest pipeline for every branch (running, finished in the last 24 hours, older), with job counts and failures, and the longest-running jobs of all running pipelines |
 | `/<owner>/<repo>/pull/<number>` (also `…/files`, `…/checks`) | Latest pipeline for a pull request: failed jobs, active jobs while running, and earlier pipelines |
 | `/<owner>/<repo>/commit/<sha>`, `/<owner>/<repo>/pull/<number>/commits/<sha>` | Pipeline status for a specific commit (either the PR head or the CI merge commit) |
 | `/<owner>/<repo>/tree/<branch>` | Pipeline status for a non-PR branch |
@@ -65,7 +65,9 @@ still running, its most recent finished pipeline is included as well.
 Running pipelines also show their **longest-running jobs** (builds like `llvm`
 or `paraview` can take hours) and how many jobs are waiting for a runner, along
 with the timestamp of that snapshot. A pipeline with zero running jobs and a
-pending queue is blocked on runners rather than a slow build.
+pending queue is blocked on runners rather than a slow build. The overview lists
+the ten longest-running jobs of all running pipelines together, below the table
+of running pipelines, to show at a glance which builds hold runners the longest.
 
 The site uses plain HTML and CSS with automatic light/dark mode and a 60-second
 meta refresh. The only JavaScript is a one-liner that fetches `/sync.txt` into

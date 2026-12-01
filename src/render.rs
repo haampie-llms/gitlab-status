@@ -551,6 +551,60 @@ fn longest_running(p: &Pipeline) -> Vec<(&str, &Running)> {
     jobs
 }
 
+/// The longest-running jobs of all running pipelines (superseded ones too, as
+/// in `busy_total`), longest first. Each pipeline is read at its own time, so
+/// a duration is the one its pipeline's page shows.
+fn longest_running_all(st: &State, max: usize) -> Vec<(&Pipeline, &str, &Running)> {
+    let going = st.pipelines.values().filter(|p| !is_done(&p.status) && p.active_at > 0);
+    let mut jobs: Vec<(&Pipeline, &str, &Running)> =
+        going.flat_map(|p| longest_running(p).into_iter().map(move |(stack, j)| (p, stack, j))).collect();
+    jobs.sort_by_key(|(p, _, j)| (std::cmp::Reverse(p.active_at - j.started), j.id));
+    jobs.truncate(max);
+    jobs
+}
+
+/// One row of a table of running jobs, as of `at`. `lead` is cells that go in front.
+fn running_row(out: &mut String, links: &Links, lead: &str, stack: &str, job: &Running, at: i64) {
+    let _ = write!(
+        out,
+        "<tr>{lead}<td title=\"{stack}\">{stack}</td><td title=\"{name}\"><a href=\"{}\"><code>{}</code></a></td>\
+         <td class=\"num\" title=\"started {}\">{}</td></tr>\n",
+        Esc(&links.job(job.id)),
+        Esc(&short_name(&job.name)),
+        when(job.started),
+        took((at - job.started).max(0)),
+        stack = Esc(stack),
+        name = Esc(&job.name),
+    );
+}
+
+/// Whether the page of the pipeline's branch or PR leads with a newer pipeline.
+fn superseded(st: &State, p: &Pipeline) -> bool {
+    st.pipelines.range(p.id + 1..).any(|(_, q)| origin(&q.ref_) == origin(&p.ref_))
+}
+
+/// The PR and Branch cells of a row on the overview, linked to `url`. `note`
+/// is HTML that goes after the branch.
+fn ref_cells(st: &State, ref_: &str, url: Option<&str>, note: &str) -> String {
+    match (url, pr_ref(ref_)) {
+        // Link both the PR number and the branch name to the detail page.
+        (Some(url), Some((n, _))) => format!(
+            "<td class=\"num\"><a href=\"{url}\">#{n}</a></td><td title=\"{branch}\">\
+             <a href=\"{url}\"><code>{branch}</code></a>{note}</td>",
+            url = Href(url),
+            branch = Esc(branch_name(st, ref_))
+        ),
+        (Some(url), None) => format!(
+            "<td class=\"num\"></td><td title=\"{branch}\"><a href=\"{}\"><code>{branch}</code></a>{note}</td>",
+            Href(url),
+            branch = Esc(ref_)
+        ),
+        (None, _) => {
+            format!("<td class=\"num\"></td><td title=\"{branch}\"><code>{branch}</code>{note}</td>", branch = Esc(ref_))
+        }
+    }
+}
+
 /// Renders one failed-job table row. `excerpt` enables the local excerpt link;
 /// `also` renders the optional "Also fails in" column.
 fn job_row(out: &mut String, links: &Links, stack: &str, job: &Job, excerpt: bool, also: Option<&[Origin]>) {
@@ -726,17 +780,7 @@ fn detail(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, lead: &[
             // Shrink-wrap table width so durations sit close to job names.
             out.push_str("<table class=\"fit\">\n<tr><th>Stack</th><th>Job</th><th>Running for</th></tr>\n");
             for (stack, job) in &jobs {
-                let _ = write!(
-                    out,
-                    "<tr><td title=\"{stack}\">{stack}</td><td title=\"{name}\"><a href=\"{}\"><code>{}</code></a></td>\
-                     <td class=\"num\" title=\"started {}\">{}</td></tr>\n",
-                    Esc(&links.job(job.id)),
-                    Esc(&short_name(&job.name)),
-                    when(job.started),
-                    took((p.active_at - job.started).max(0)),
-                    stack = Esc(stack),
-                    name = Esc(&job.name),
-                );
+                running_row(out, &links, "", stack, job, p.active_at);
             }
             out.push_str("</table>\n");
             let running = active_totals(&p.active()).0 as usize;
@@ -874,6 +918,11 @@ fn is_done(status: &str) -> bool {
 
 const SECTIONS: [&str; 3] = ["Running", "Finished in the last 24 hours", "Older"];
 const ANCHORS: [&str; 3] = ["running", "recent", "older"];
+/// The jobs that have been running the longest, listed under the running pipelines.
+const SLOW: &str = "Longest-running jobs";
+const SLOW_ANCHOR: &str = "jobs";
+/// How many of them the plain-text overview lists.
+const SLOW_TEXT: usize = 5;
 
 /// The latest pipeline of every ref, newest first, split into `SECTIONS`.
 fn latest(st: &State, now: i64) -> [Vec<&Pipeline>; 3] {
@@ -899,6 +948,8 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
     page_start(&mut out, &format!("GitLab CI status: {}", cfg.github_repo), Some("/index.txt"), None);
     let _ = write!(out, "<h1>GitLab CI status: {}</h1>\n", Esc(&cfg.github_repo));
     let sections = latest(st, now);
+    // These belong to the running pipelines, so they are listed with them.
+    let slow = if sections[0].is_empty() { Vec::new() } else { longest_running_all(st, MAX_RUNNING) };
     let mut jump = String::new();
     for (i, rows) in sections.iter().enumerate().filter(|(_, rows)| !rows.is_empty()) {
         let _ = write!(
@@ -909,6 +960,9 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
             SECTIONS[i],
             rows.len()
         );
+        if i == 0 && !slow.is_empty() {
+            let _ = write!(jump, " · <a href=\"#{SLOW_ANCHOR}\">{SLOW}</a>");
+        }
     }
     if !jump.is_empty() {
         let _ = write!(out, "<p>{jump}</p>\n");
@@ -965,38 +1019,15 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
                     Esc(&p.status)
                 );
             }
-            out.push_str("</td><td class=\"num\">");
-            let url = ref_url(cfg, &p.ref_);
-            match (&url, pr_ref(&p.ref_)) {
-                // Link both the PR number and the branch name to the detail page.
-                (Some(url), Some((n, _))) => {
-                    let _ = write!(
-                        out,
-                        "<a href=\"{url}\">#{n}</a></td><td title=\"{branch}\">\
-                         <a href=\"{url}\"><code>{branch}</code></a>",
-                        url = Href(url),
-                        branch = Esc(branch_name(st, &p.ref_))
-                    );
-                }
-                (Some(url), None) => {
-                    let _ = write!(
-                        out,
-                        "</td><td title=\"{branch}\"><a href=\"{}\"><code>{branch}</code></a>",
-                        Href(url),
-                        branch = Esc(&p.ref_)
-                    );
-                }
-                (None, _) => {
-                    let _ = write!(out, "</td><td title=\"{branch}\"><code>{branch}</code>", branch = Esc(&p.ref_));
-                }
-            }
+            out.push_str("</td>");
+            out.push_str(&ref_cells(st, &p.ref_, ref_url(cfg, &p.ref_).as_deref(), ""));
             let mut count = if failed > 0 { failed.to_string() } else { String::new() };
             if !p.loading().is_empty() {
                 count.push_str(if failed > 0 { " (loading)" } else { "loading" });
             }
             let _ = write!(
                 out,
-                "</td>{progress}{jobs}<td class=\"num\">{}</td><td title=\"{}\">{}</td>\
+                "{progress}{jobs}<td class=\"num\">{}</td><td title=\"{}\">{}</td>\
                  <td title=\"{}\">{}</td><td><a href=\"{}\">{}</a></td></tr>\n",
                 count,
                 Esc(&stacks.join(", ")),
@@ -1008,6 +1039,26 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
             );
         }
         out.push_str("</table>\n");
+        if running && !slow.is_empty() {
+            // Shrink-wrapped like the same table on a pipeline's page.
+            let _ = write!(
+                out,
+                "<h3 id=\"{SLOW_ANCHOR}\">{SLOW}</h3>\n<table class=\"fit\">\n\
+                 <tr><th>PR</th><th>Branch</th><th>Stack</th><th>Job</th><th>Running for</th></tr>\n"
+            );
+            for (p, stack, job) in &slow {
+                // A pipeline that is not the newest of its branch has its details
+                // on the page of its commit.
+                let lead = if superseded(st, p) && is_sha(&p.sha) {
+                    let url = format!("/{}/commit/{}", cfg.github_repo, p.sha);
+                    ref_cells(st, &p.ref_, Some(&url), " <span class=\"other\">(earlier pipeline)</span>")
+                } else {
+                    ref_cells(st, &p.ref_, ref_url(cfg, &p.ref_).as_deref(), "")
+                };
+                running_row(&mut out, &links, &lead, stack, job, p.active_at);
+            }
+            out.push_str("</table>\n");
+        }
     }
     if st.pipelines.is_empty() {
         out.push_str("<p>No pipelines loaded yet.</p>\n");
@@ -1404,6 +1455,24 @@ fn index_text(st: &State, cfg: &Config, now: i64) -> String {
             }
             out.push('\n');
         }
+        let slow = if *title == SECTIONS[0] { longest_running_all(st, SLOW_TEXT) } else { Vec::new() };
+        if !slow.is_empty() {
+            let _ = write!(out, "\n{}:\n", SLOW.to_lowercase());
+        }
+        for (p, stack, j) in slow {
+            match pr_ref(&p.ref_) {
+                Some((n, _)) => {
+                    let _ = write!(out, "#{n}");
+                }
+                None => out.push_str(&p.ref_),
+            }
+            let stack = if stack.is_empty() { "parent pipeline" } else { stack };
+            let _ = write!(out, " {stack}: {} {}, {}", j.id, short_name(&j.name), took((p.active_at - j.started).max(0)));
+            if superseded(st, p) {
+                let _ = write!(out, " (older pipeline {})", p.id);
+            }
+            out.push('\n');
+        }
     }
     out
 }
@@ -1420,7 +1489,8 @@ fn llms_txt(cfg: &Config) -> String {
          while it runs also its longest-running jobs and how many wait for a runner\n\
          - /{repo}/commit/<40-character sha>: the same for a commit (PR head or CI merge commit)\n\
          - /{repo}/tree/<branch>: the same for a branch such as develop\n\
-         - /: latest pipeline of every branch, one line each\n\
+         - /: latest pipeline of every branch, one line each, and the longest-running jobs of all running \
+         pipelines\n\
          - /sync.txt: time of the last sync with GitLab, one line (/status.json has more)\n\n\
          Failed job lines start with the GitLab job id. \"also fails in\" names other branches and pull \
          requests whose latest pipeline fails the same job, so the pull request probably did not break it. \
@@ -1868,6 +1938,47 @@ mod tests {
             "\nrunning:\nin total: 14 jobs running, 7 waiting for a runner (longest: 26m 3s)\n#9 wip: "
         ));
 
+        // It also lists the longest-running jobs of all running pipelines, under those pipelines.
+        let run = |id, name: &str, ago: i64| Running { id, name: name.into(), started: 1796081500 - ago };
+        let generate = Active { running: vec![run(401, "e4s-generate", 600)], running_total: 1, ..Active::default() };
+        st.apply_active(11, 1796081500, generate, vec![]);
+        let html = index(&st, &cfg, 1796081600);
+        assert!(html.contains("<p><a href=\"#running\">Running (2)</a> · <a href=\"#jobs\">Longest-running jobs</a> · "));
+        assert!(html.contains(
+            "</table>\n<h3 id=\"jobs\">Longest-running jobs</h3>\n<table class=\"fit\">\n\
+             <tr><th>PR</th><th>Branch</th><th>Stack</th><th>Job</th><th>Running for</th></tr>\n\
+             <tr><td class=\"num\"><a href=\"/org/repo/pull/9\">#9</a></td>\
+             <td title=\"wip\"><a href=\"/org/repo/pull/9\"><code>wip</code></a></td>\
+             <td title=\"hep\">hep</td><td title=\"llvm@21.1.0 /abcdefghijklmnopqrstuvwxyz234567 HEP\">\
+             <a href=\"https://gitlab.example/grp/proj/-/jobs/301\"><code>llvm@21.1.0 /abcdefg HEP</code></a></td>\
+             <td class=\"num\" title=\"started 2026-11-30 21:12 UTC\">2h 14m</td></tr>\n\
+             <tr><td class=\"num\"></td><td title=\"develop\"><a href=\"/org/repo/tree/develop\"><code>develop</code></a></td>\
+             <td title=\"\"></td><td title=\"e4s-generate\">"
+        ));
+        assert!(html.contains(">10m 0s</td></tr>\n<tr><td class=\"num\"><a href=\"/org/repo/pull/9\">#9</a></td>"));
+        assert!(html.contains(">1m 15s</td></tr>\n</table>\n<h2 id=\"recent\">"));
+        assert!(index_text(&st, &cfg, 1796081600).contains(
+            "\ndevelop: running\n\nlongest-running jobs:\n#9 hep: 301 llvm@21.1.0 /abcdefg HEP, 2h 14m\n\
+             develop parent pipeline: 401 e4s-generate, 10m 0s\n#9 hep: 302 root@6.36 /x HEP, 1m 15s\n\
+             \nfinished in the last 24 hours:\n"
+        ));
+        st.apply_active(11, 1796081500, Active::default(), vec![]);
+
+        // A job of a pipeline that a newer one replaced: its page is that of the commit.
+        let mut newer = develop_9();
+        (newer.id, newer.status, newer.sha) = (15, "canceled".into(), "d".repeat(40));
+        st.apply_parent(newer);
+        st.apply_active(11, 1796081500, Active { running: vec![run(401, "e4s-generate", 600)], running_total: 1, ..Active::default() }, vec![]);
+        assert!(index(&st, &cfg, 1796081600).contains(&format!(
+            "<tr><td class=\"num\"></td><td title=\"develop\"><a href=\"/org/repo/commit/{}\"><code>develop</code></a> \
+             <span class=\"other\">(earlier pipeline)</span></td><td title=\"\"></td><td title=\"e4s-generate\">",
+            "a".repeat(40)
+        )));
+        assert!(index_text(&st, &cfg, 1796081600)
+            .contains("\ndevelop parent pipeline: 401 e4s-generate, 10m 0s (older pipeline 11)\n#9 hep: 302 "));
+        st.remove(15);
+        st.apply_active(11, 1796081500, Active::default(), vec![]);
+
         // Nothing running, some waiting: the pipeline is held up by runners.
         let waiting = Active { running: vec![], running_total: 0, pending: 3, pending_since: 0 };
         st.apply_active(13, 1796081207, Active::default(), vec![(31, waiting)]);
@@ -1875,7 +1986,9 @@ mod tests {
         assert!(page.contains("UTC: no job running, 3 <abbr title=") && page.contains("</abbr>.</p>\n<h2>Stacks</h2>"));
         st.apply_active(13, 1796081207, Active::default(), vec![(31, Active::default())]);
         assert!(pr9(&st).contains("UTC: no job running or waiting for a runner.</p>"));
-        assert!(index(&st, &cfg, 1796081600).contains(">In total: no job running or waiting for a runner.</p>"));
+        let html = index(&st, &cfg, 1796081600);
+        assert!(html.contains(">In total: no job running or waiting for a runner.</p>"));
+        assert!(!html.contains("Longest-running") && !index_text(&st, &cfg, 1796081600).contains("longest-running"));
 
         // Finished pipelines do not show running-job sections or columns.
         let finished: Vec<&Pipeline> = st.pipelines.values().rev().filter(|p| p.ref_ == "pr7_feat/x").collect();
