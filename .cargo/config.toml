@@ -1,5 +1,5 @@
-# Cross build for the x86_64 Linux server: a fully static musl binary.
-# The Rust toolchain links it itself (rust-lld); only the C parts of the TLS
-# library need a cross C compiler, see build-linux.sh.
+# Build for the x86_64 Linux server: a fully static musl binary.
+# The Rust toolchain links it itself (rust-lld), on any host; only the C parts
+# of the TLS library need a C compiler for the target, see build-linux.sh.
 [target.x86_64-unknown-linux-musl]
 linker = "rust-lld"

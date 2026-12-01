@@ -161,10 +161,11 @@ cargo test
 cargo build --release
 ```
 
-`./build-linux.sh` cross-compiles a static `x86_64` Linux binary to
-`target/x86_64-unknown-linux-musl/release/gitlab-status`. It requires
-`rustup target add x86_64-unknown-linux-musl` and `zig` (used as the C cross
-compiler for the TLS library).
+`./build-linux.sh` builds a static `x86_64` Linux binary to
+`target/x86_64-unknown-linux-musl/release/gitlab-status`, on Linux as well as
+on macOS. rustup installs the Rust target by itself (`rust-toolchain.toml`).
+The TLS library also needs a C compiler for that target: `musl-gcc` on
+`x86_64` Linux (`apt install musl-tools`), or `zig` on any host.
 
 ## Deploy
 

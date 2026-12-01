@@ -1,0 +1,4 @@
+# rustup installs the target of the static Linux build by itself, on any host.
+[toolchain]
+channel = "stable"
+targets = ["x86_64-unknown-linux-musl"]
