@@ -3,6 +3,7 @@ name = "gitlab-status"
 version = "0.1.0"
 edition = "2021"
 description = "Fast static status pages for the CI pipelines of a GitLab project"
+license = "MIT"
 publish = false
 
 [dependencies]

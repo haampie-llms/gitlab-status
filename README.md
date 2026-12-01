@@ -91,14 +91,16 @@ Measured on a virtual machine with 1 CPU and 512 MB of memory, mirroring
 `spack/spack-packages` (about 300 pipelines, 5,000 child pipelines and 800
 failed jobs per week):
 
-- **Server.** The daemon uses 15 to 20 MB of memory and well under 1% of the
-  CPU. The generated site is about 10 MB. nginx served a pull request page
-  113,000 times per second in a same-host benchmark.
-- **GitLab.** Requests go over one connection, one at a time. A fresh start
-  costs roughly 1,300 requests spread over ten minutes. After that it is two
-  list requests per poll, one count query per running pipeline every 5 minutes,
-  and a few requests for each pipeline that changes. `REFRESH_SECS` and
-  `POLL_SECS` set the pace; webhooks make most of the polling unnecessary.
+- **Server.** The daemon uses about 16 MB of memory and 0.2% of the CPU. The
+  generated site is 13 MB. nginx served a pull request page 113,000 times per
+  second in a same-host benchmark.
+- **GitLab.** Requests go over one connection, one at a time. With 18 pipelines
+  and 48 child pipelines running, the daemon made 72 requests in five minutes,
+  about one every four seconds: two list requests per poll, one count query per
+  running pipeline every 5 minutes, and a few requests for each pipeline that
+  changed. A fresh start costs roughly 1,300 requests spread over ten minutes.
+  `REFRESH_SECS` and `POLL_SECS` set the pace; webhooks make most of the
+  polling unnecessary.
 
 ## Build
 
@@ -178,3 +180,7 @@ The pull request features rely on how Spack's CI is set up:
   `<stack>-build`.
 
 Other branches get a page under `/<owner>/<repo>/tree/<branch>`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
