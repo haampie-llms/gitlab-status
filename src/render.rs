@@ -282,7 +282,7 @@ col.status { width: 7em; } col.pr { width: 5em; } col.progress { width: 9.5em; }
 col.jobs { width: 5.5em; } col.count { width: 7em; }
 col.stacks { width: 11em; } col.time { width: 6em; } col.id { width: 6em; }
 col.stack { width: 17em; } col.stage { width: 10.5em; } col.reason { width: 17em; }
-col.log { width: 8em; } col.also { width: 13em; }
+col.log { width: 8em; } col.also { width: 13em; } col.job { width: 28em; }
 footer { margin-top: 3em; padding-top: 0.8em; border-top: 1px solid var(--line);
   color: var(--dim); font-size: small; }
 .success { color: var(--ok); }
@@ -563,19 +563,20 @@ fn longest_running_all(st: &State, max: usize) -> Vec<(&Pipeline, &str, &Running
     jobs
 }
 
-/// One row of a table of running jobs, as of `at`. `lead` is cells that go in front.
-fn running_row(out: &mut String, links: &Links, lead: &str, stack: &str, job: &Running, at: i64) {
-    let _ = write!(
-        out,
-        "<tr>{lead}<td title=\"{stack}\">{stack}</td><td title=\"{name}\"><a href=\"{}\"><code>{}</code></a></td>\
-         <td class=\"num\" title=\"started {}\">{}</td></tr>\n",
+/// The Stack and Job cells of a row in a table of running jobs.
+fn running_cells(links: &Links, stack: &str, job: &Running) -> String {
+    format!(
+        "<td title=\"{stack}\">{stack}</td><td title=\"{name}\"><a href=\"{}\"><code>{}</code></a></td>",
         Esc(&links.job(job.id)),
         Esc(&short_name(&job.name)),
-        when(job.started),
-        took((at - job.started).max(0)),
         stack = Esc(stack),
         name = Esc(&job.name),
-    );
+    )
+}
+
+/// The cell that says how long a job had been running at `at`.
+fn running_for(job: &Running, at: i64) -> String {
+    format!("<td class=\"num\" title=\"started {}\">{}</td>", when(job.started), took((at - job.started).max(0)))
 }
 
 /// Whether the page of the pipeline's branch or PR leads with a newer pipeline.
@@ -780,7 +781,7 @@ fn detail(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, lead: &[
             // Shrink-wrap table width so durations sit close to job names.
             out.push_str("<table class=\"fit\">\n<tr><th>Stack</th><th>Job</th><th>Running for</th></tr>\n");
             for (stack, job) in &jobs {
-                running_row(out, &links, "", stack, job, p.active_at);
+                let _ = write!(out, "<tr>{}{}</tr>\n", running_cells(&links, stack, job), running_for(job, p.active_at));
             }
             out.push_str("</table>\n");
             let running = active_totals(&p.active()).0 as usize;
@@ -1040,22 +1041,30 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
         }
         out.push_str("</table>\n");
         if running && !slow.is_empty() {
-            // Shrink-wrapped like the same table on a pipeline's page.
+            // The same widths as the table above up to Branch, and Stack and Job
+            // take the room of its other columns, so the two tables line up.
             let _ = write!(
                 out,
-                "<h3 id=\"{SLOW_ANCHOR}\">{SLOW}</h3>\n<table class=\"fit\">\n\
-                 <tr><th>PR</th><th>Branch</th><th>Stack</th><th>Job</th><th>Running for</th></tr>\n"
+                "<h3 id=\"{SLOW_ANCHOR}\">{SLOW}</h3>\n<table>\n\
+                 <colgroup><col class=\"status\"><col class=\"pr\"><col><col class=\"stack\"><col class=\"job\">\
+                 </colgroup>\n\
+                 <tr><th>Running for</th><th>PR</th><th>Branch</th><th>Stack</th><th>Job</th></tr>\n"
             );
             for (p, stack, job) in &slow {
                 // A pipeline that is not the newest of its branch has its details
                 // on the page of its commit.
-                let lead = if superseded(st, p) && is_sha(&p.sha) {
+                let branch = if superseded(st, p) && is_sha(&p.sha) {
                     let url = format!("/{}/commit/{}", cfg.github_repo, p.sha);
                     ref_cells(st, &p.ref_, Some(&url), " <span class=\"other\">(earlier pipeline)</span>")
                 } else {
                     ref_cells(st, &p.ref_, ref_url(cfg, &p.ref_).as_deref(), "")
                 };
-                running_row(&mut out, &links, &lead, stack, job, p.active_at);
+                let _ = write!(
+                    out,
+                    "<tr>{}{branch}{}</tr>\n",
+                    running_for(job, p.active_at),
+                    running_cells(&links, stack, job)
+                );
             }
             out.push_str("</table>\n");
         }
@@ -1944,19 +1953,24 @@ mod tests {
         st.apply_active(11, 1796081500, generate, vec![]);
         let html = index(&st, &cfg, 1796081600);
         assert!(html.contains("<p><a href=\"#running\">Running (2)</a> · <a href=\"#jobs\">Longest-running jobs</a> · "));
+        // Its first three columns are as wide as those of the pipelines above it.
         assert!(html.contains(
-            "</table>\n<h3 id=\"jobs\">Longest-running jobs</h3>\n<table class=\"fit\">\n\
-             <tr><th>PR</th><th>Branch</th><th>Stack</th><th>Job</th><th>Running for</th></tr>\n\
-             <tr><td class=\"num\"><a href=\"/org/repo/pull/9\">#9</a></td>\
+            "</table>\n<h3 id=\"jobs\">Longest-running jobs</h3>\n<table>\n\
+             <colgroup><col class=\"status\"><col class=\"pr\"><col><col class=\"stack\"><col class=\"job\"></colgroup>\n\
+             <tr><th>Running for</th><th>PR</th><th>Branch</th><th>Stack</th><th>Job</th></tr>\n\
+             <tr><td class=\"num\" title=\"started 2026-11-30 21:12 UTC\">2h 14m</td>\
+             <td class=\"num\"><a href=\"/org/repo/pull/9\">#9</a></td>\
              <td title=\"wip\"><a href=\"/org/repo/pull/9\"><code>wip</code></a></td>\
              <td title=\"hep\">hep</td><td title=\"llvm@21.1.0 /abcdefghijklmnopqrstuvwxyz234567 HEP\">\
-             <a href=\"https://gitlab.example/grp/proj/-/jobs/301\"><code>llvm@21.1.0 /abcdefg HEP</code></a></td>\
-             <td class=\"num\" title=\"started 2026-11-30 21:12 UTC\">2h 14m</td></tr>\n\
-             <tr><td class=\"num\"></td><td title=\"develop\"><a href=\"/org/repo/tree/develop\"><code>develop</code></a></td>\
+             <a href=\"https://gitlab.example/grp/proj/-/jobs/301\"><code>llvm@21.1.0 /abcdefg HEP</code></a></td></tr>\n\
+             <tr><td class=\"num\" title=\"started 2026-11-30 23:21 UTC\">10m 0s</td><td class=\"num\"></td>\
+             <td title=\"develop\"><a href=\"/org/repo/tree/develop\"><code>develop</code></a></td>\
              <td title=\"\"></td><td title=\"e4s-generate\">"
         ));
-        assert!(html.contains(">10m 0s</td></tr>\n<tr><td class=\"num\"><a href=\"/org/repo/pull/9\">#9</a></td>"));
-        assert!(html.contains(">1m 15s</td></tr>\n</table>\n<h2 id=\"recent\">"));
+        assert!(html.contains(">1m 15s</td><td class=\"num\"><a href=\"/org/repo/pull/9\">#9</a></td>"));
+        assert!(html.contains("<code>root@6.36 /x HEP</code></a></td></tr>\n</table>\n<h2 id=\"recent\">"));
+        let pipelines = &html[html.find("<colgroup>").unwrap()..];
+        assert!(pipelines.starts_with("<colgroup><col class=\"status\"><col class=\"pr\"><col><col class=\"progress\">"));
         assert!(index_text(&st, &cfg, 1796081600).contains(
             "\ndevelop: running\n\nlongest-running jobs:\n#9 hep: 301 llvm@21.1.0 /abcdefg HEP, 2h 14m\n\
              develop parent pipeline: 401 e4s-generate, 10m 0s\n#9 hep: 302 root@6.36 /x HEP, 1m 15s\n\
@@ -1970,7 +1984,7 @@ mod tests {
         st.apply_parent(newer);
         st.apply_active(11, 1796081500, Active { running: vec![run(401, "e4s-generate", 600)], running_total: 1, ..Active::default() }, vec![]);
         assert!(index(&st, &cfg, 1796081600).contains(&format!(
-            "<tr><td class=\"num\"></td><td title=\"develop\"><a href=\"/org/repo/commit/{}\"><code>develop</code></a> \
+            ">10m 0s</td><td class=\"num\"></td><td title=\"develop\"><a href=\"/org/repo/commit/{}\"><code>develop</code></a> \
              <span class=\"other\">(earlier pipeline)</span></td><td title=\"\"></td><td title=\"e4s-generate\">",
             "a".repeat(40)
         )));
