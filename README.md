@@ -1,0 +1,180 @@
+# gitlab-status
+
+Fast, static status pages for the CI pipelines of a GitLab project.
+
+With parent/child pipelines, finding out which jobs failed for a change means
+opening the pipeline on GitLab and then one page per child pipeline.
+gitlab-status mirrors the last week of pipelines into small pre-rendered pages
+instead: one per pull request, listing the failed jobs of all its child
+pipelines together, with a link to each job's log.
+
+It is a single small daemon that polls GitLab and writes static files; nginx
+serves them. It was written for [Spack](https://github.com/spack/spack-packages),
+whose pull requests are mirrored from GitHub to a GitLab instance for CI, and
+the defaults point there.
+
+## Pages
+
+URLs follow GitHub, so replacing `github.com` in a pull request URL with the
+host of this site leads to its CI status.
+
+| URL | Shows |
+| --- | --- |
+| `/` | latest pipeline of every branch (running, finished in the last 24 hours, older) with its size in jobs and what failed |
+| `/<owner>/<repo>/pull/<number>` (also `…/files`, `…/checks`) | newest pipeline of a pull request, its failed jobs, and earlier pipelines |
+| `/<owner>/<repo>/commit/<sha>`, `/<owner>/<repo>/pull/<number>/commits/<sha>` | the same for one commit: the PR head, or the merge commit CI ran on |
+| `/<owner>/<repo>/tree/<branch>` | the same for a branch that is not a pull request |
+| `/status.json` | time of the last sync, queue length, request and error counters |
+| `/llms.txt` | a description of the above for agents |
+
+Every page exists twice: as plain HTML for browsers, and as plain text for
+`curl`, scripts and agents. The text is much smaller (a pull request with 37 KB
+of HTML is under 1 KB of text). nginx picks by the `Accept` header: HTML if it
+contains `text/html`, text otherwise. Appending `.txt` or `.html` to a URL
+forces one.
+
+```console
+$ curl https://status.example.org/spack/spack-packages/pull/1234
+spack/spack-packages #1234 (alice:hdf5-cmake-fix) GitLab CI
+pipeline 1960232 running (818/5642 jobs done), commit 070cfebe41 (CI merge commit a841b24a1e), created 2026-11-30 22:51 UTC, last change 2026-11-30 22:52 UTC
+3 failed jobs:
+hep:
+  26040988 cuda@13.4.2 /kuvorya HEP
+  26040994 perl-xml-parser@2.59 /hpndkgd HEP
+radiuss:
+  26043043 cuda@12.9.1 /atjzd5s RADIUSS
+stacks: 18 running, 1 pending
+older pipelines:
+  1960182 failed, 2026-11-30 22:50 UTC, 10 failed jobs
+job log: https://gitlab.spack.io/spack/spack-packages/-/jobs/<id>/raw
+```
+
+The pages are plain HTML and CSS without JavaScript. They reload themselves
+once a minute and follow the system's light or dark mode.
+
+## How it works
+
+No database and, by default, no listening socket: the daemon only makes HTTPS
+requests and writes files.
+
+1. **Poll** (every 20 s). Two list requests ask GitLab which pipelines and which
+   child pipelines changed since the last poll.
+2. **Detail.** For a pipeline that changed, its trigger jobs are read (which
+   stack started which child pipeline), and the failed jobs of pipelines that
+   failed.
+3. **Progress.** For a running pipeline, one GraphQL query every 5 minutes
+   returns the job counts (all, finished, failed) of all its child pipelines.
+   That gives the progress shown on the pages, and it tells which child
+   pipelines have new failures, so failed jobs are only read again where the
+   count changed.
+4. **Render.** Pages of the affected pull request are regenerated and written
+   as `page.html` and `page.txt`, each with a `.gz` twin that nginx serves
+   through `gzip_static`. Files are replaced atomically and only when their
+   content changed.
+
+State is the last 7 days of pipelines in memory, with a snapshot file so that a
+restart continues where it stopped. Only failed jobs are stored, and no logs.
+
+Pull request branches are shown the way GitHub writes them, `owner:branch`, so
+people can search a page for their name. The mirrored branch name does not
+contain the owner, so it is looked up on GitHub: 100 pull requests per request
+on a fresh start, single lookups afterwards, every answer kept. This fits
+GitHub's unauthenticated limit of 60 requests an hour.
+
+**Webhooks** are optional. With `WEBHOOK_SECRET` set, the daemon listens on
+`127.0.0.1:8787` for GitLab "Pipeline events" and "Job events", which makes
+updates immediate. Polling stays on, so a missed event only costs time.
+
+## What it costs
+
+Measured on a virtual machine with 1 CPU and 512 MB of memory, mirroring
+`spack/spack-packages` (about 300 pipelines, 5,000 child pipelines and 800
+failed jobs per week):
+
+- **Server.** The daemon uses 15 to 20 MB of memory and well under 1% of the
+  CPU. The generated site is about 10 MB. nginx served a pull request page
+  113,000 times per second in a same-host benchmark.
+- **GitLab.** Requests go over one connection, one at a time. A fresh start
+  costs roughly 1,300 requests spread over ten minutes. After that it is two
+  list requests per poll, one count query per running pipeline every 5 minutes,
+  and a few requests for each pipeline that changes. `REFRESH_SECS` and
+  `POLL_SECS` set the pace; webhooks make most of the polling unnecessary.
+
+## Build
+
+```sh
+cargo test
+cargo build --release
+```
+
+`./build-linux.sh` cross-compiles a static x86_64 Linux binary to
+`target/x86_64-unknown-linux-musl/release/gitlab-status`. It needs
+`rustup target add x86_64-unknown-linux-musl` and `zig`, which serves as the C
+cross compiler for the TLS library.
+
+## Deploy
+
+```sh
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin gitlab-status
+sudo install -m 755 gitlab-status /usr/local/bin/
+sudo install -m 644 deploy/gitlab-status.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now gitlab-status
+
+sudo install -m 644 deploy/nginx-snippet.conf /etc/nginx/snippets/gitlab-status.conf
+sudo install -m 644 deploy/nginx.conf /etc/nginx/sites-available/gitlab-status
+sudo ln -s ../sites-available/gitlab-status /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+The unit runs the daemon as its own user with a 64 MB memory cap. systemd
+creates `/var/lib/gitlab-status` for it: `www/` is the site, `state.json` the
+snapshot.
+
+`deploy/nginx.conf` is the site: set its `server_name` and add TLS, for example
+with `certbot --nginx`. It includes `deploy/nginx-snippet.conf`, which holds the
+routing rules and can be replaced on updates without touching the site file.
+The snippet has the repository path `spack/spack-packages` written out; change
+it there for another project.
+
+The first start loads the details of a week of pipelines, which takes about ten
+minutes. Pages are usable meanwhile, newest pull requests first.
+
+## Configuration
+
+Environment variables, for example in `/etc/gitlab-status.env`, which the unit
+reads.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `OUT_DIR` | `./www` | directory the site is written to |
+| `STATE_FILE` | unset | snapshot to resume from after a restart |
+| `GITLAB_URL` | `https://gitlab.spack.io` | GitLab instance |
+| `GITLAB_PROJECT` | `spack/spack-packages` | project path on GitLab |
+| `GITLAB_TOKEN` | unset | API token; not needed for public projects |
+| `GITHUB_REPO` | `spack/spack-packages` | GitHub repository the pull requests come from |
+| `GITHUB_TOKEN` | unset | raises GitHub's rate limit for the `owner:branch` lookups |
+| `RETENTION_DAYS` | 7 | how far back pipelines are kept |
+| `POLL_SECS` | 20 | interval between polls for changed pipelines |
+| `REFRESH_SECS` | 300 | how often running pipelines are looked at again |
+| `REQUEST_GAP_MS` | 100 | minimum pause between two GitLab requests |
+| `WEBHOOK_SECRET` | unset | enables the webhook receiver; the secret token configured in GitLab |
+| `WEBHOOK_LISTEN` | `127.0.0.1:8787` | address of the webhook receiver |
+
+To use webhooks, set `WEBHOOK_SECRET`, uncomment the `location = /hook` block
+in the nginx snippet, and add a webhook to the GitLab project with the URL
+`https://<your host>/hook`, the same secret token, and the triggers "Pipeline
+events" and "Job events".
+
+## Assumptions
+
+The pull request features rely on how Spack's CI is set up:
+
+- A mirror pushes each GitHub pull request to GitLab as a branch named
+  `pr<number>_<branch>`, containing GitHub's test merge commit
+  (`Merge <head> into <base>`). That is how pipelines are matched to pull
+  requests and to the commits people see on GitHub.
+- A pipeline starts one child pipeline per stack through trigger jobs named
+  `<stack>-build`.
+
+Other branches get a page under `/<owner>/<repo>/tree/<branch>`.

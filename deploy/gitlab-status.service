@@ -1,0 +1,39 @@
+[Unit]
+Description=GitLab pipeline status pages
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=gitlab-status
+Group=gitlab-status
+ExecStart=/usr/local/bin/gitlab-status
+# /var/lib/gitlab-status, owned by the service user, readable by nginx.
+StateDirectory=gitlab-status
+StateDirectoryMode=0755
+UMask=0022
+Environment=OUT_DIR=/var/lib/gitlab-status/www
+Environment=STATE_FILE=/var/lib/gitlab-status/state.json
+# Optional overrides (WEBHOOK_SECRET, POLL_SECS, ...); see gitlab-status --help.
+EnvironmentFile=-/etc/gitlab-status.env
+Restart=always
+RestartSec=5
+# Normal use is 10-20 MB. If the cap is ever hit the service is killed,
+# restarted, and continues from the snapshot.
+MemoryMax=64M
+MemorySwapMax=0
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

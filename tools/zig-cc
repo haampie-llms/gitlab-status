@@ -1,0 +1,8 @@
+#!/bin/sh
+# C compiler for the Linux cross build (ring's C and assembly sources).
+# cc-rs passes a Rust-style --target, which zig does not understand.
+for arg do
+  shift
+  case "$arg" in --target=*) ;; *) set -- "$@" "$arg" ;; esac
+done
+exec zig cc -target x86_64-linux-musl "$@"

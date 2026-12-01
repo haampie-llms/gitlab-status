@@ -1,0 +1,904 @@
+//! In-memory model: parent pipelines, their per-stack child pipelines, and the
+//! failed jobs of each. All mutation goes through the `apply_*` methods so the
+//! poller and the webhook receiver share one set of rules.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Job {
+    pub id: u64,
+    pub name: String,
+    pub stage: String,
+    pub allow_failure: bool,
+    /// GitLab's `failure_reason` (script_failure, runner_system_failure, ...).
+    pub reason: String,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Child {
+    pub id: u64,
+    pub status: String,
+    pub created: i64,
+    pub updated: i64,
+    pub failed: Vec<Job>,
+    pub truncated: bool,
+    /// Failed jobs need (re)fetching.
+    pub jobs_dirty: bool,
+    /// Local time the failed jobs were last requested.
+    pub checked: i64,
+    /// Job counts (retried attempts excluded): all, finished, failed.
+    #[serde(default)]
+    pub jobs_total: u32,
+    #[serde(default)]
+    pub jobs_done: u32,
+    #[serde(default)]
+    pub jobs_failed: u32,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Stack {
+    pub name: String,
+    /// Status of the trigger job in the parent; used until a child exists.
+    pub status: String,
+    pub child: Option<Child>,
+}
+
+impl Stack {
+    pub fn effective_status(&self) -> &str {
+        self.child.as_ref().map_or(&self.status, |c| &c.status)
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Pipeline {
+    pub id: u64,
+    #[serde(rename = "ref")]
+    pub ref_: String,
+    pub sha: String,
+    pub status: String,
+    pub source: String,
+    pub created: i64,
+    pub updated: i64,
+    pub stacks: Vec<Stack>,
+    /// Failed jobs of the parent itself (generate jobs and the like).
+    pub failed: Vec<Job>,
+    pub truncated: bool,
+    /// For PR pipelines GitLab builds a test merge commit; this is the PR head
+    /// it was made from (the commit people see on GitHub).
+    pub head: Option<String>,
+    pub commit_dirty: bool,
+    pub bridges_dirty: bool,
+    pub jobs_dirty: bool,
+    /// Job counts of the children need (re)fetching.
+    #[serde(default)]
+    pub counts_dirty: bool,
+    /// Job counts were requested since the pipeline last changed.
+    #[serde(default)]
+    pub counted: bool,
+    pub checked: i64,
+}
+
+impl Pipeline {
+    /// Stacks whose child pipeline does not exist yet although it will: until
+    /// they start, the job total is only a lower bound.
+    pub fn unstarted(&self) -> usize {
+        self.stacks.iter().filter(|s| s.child.is_none() && !is_final(&s.status)).count()
+    }
+
+    /// (finished, all) jobs across the child pipelines, once counted.
+    pub fn jobs_progress(&self) -> Option<(u32, u32)> {
+        let children = || self.stacks.iter().filter_map(|s| s.child.as_ref());
+        let total: u32 = children().map(|c| c.jobs_total).sum();
+        (total > 0).then(|| (children().map(|c| c.jobs_done).sum(), total))
+    }
+
+    /// What still has a failed-jobs request outstanding: "the parent pipeline"
+    /// and/or stack names. Until those arrive the failed list is incomplete.
+    pub fn loading(&self) -> Vec<&str> {
+        let mut out = Vec::new();
+        if self.jobs_dirty {
+            out.push("the parent pipeline");
+        }
+        for s in &self.stacks {
+            if s.child.as_ref().map_or(false, |c| c.jobs_dirty) {
+                out.push(s.name.as_str());
+            }
+        }
+        out
+    }
+
+    /// Hard failures across the parent and all children.
+    pub fn failed_count(&self) -> usize {
+        let hard = |jobs: &[Job]| jobs.iter().filter(|j| !j.allow_failure).count();
+        hard(&self.failed)
+            + self
+                .stacks
+                .iter()
+                .filter_map(|s| s.child.as_ref())
+                .map(|c| hard(&c.failed))
+                .sum::<usize>()
+    }
+}
+
+/// What the list endpoints and webhooks tell us about one pipeline.
+#[derive(Clone, Debug)]
+pub struct Info {
+    pub id: u64,
+    pub ref_: String,
+    pub sha: String,
+    pub status: String,
+    pub source: String,
+    pub created: i64,
+    pub updated: i64,
+}
+
+pub struct Bridge {
+    pub id: u64,
+    pub name: String,
+    pub status: String,
+    /// (id, status, created, updated)
+    pub downstream: Option<(u64, String, i64, i64)>,
+}
+
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Copy)]
+pub enum Task {
+    Parent {
+        id: u64,
+        commit: bool,
+        bridges: bool,
+        jobs: bool,
+        #[serde(default)]
+        counts: bool,
+    },
+    Child { parent: u64, id: u64 },
+}
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct State {
+    pub pipelines: BTreeMap<u64, Pipeline>,
+    /// Watermarks (GitLab `updated_at`) for the two incremental list polls.
+    pub wm_parents: i64,
+    pub wm_children: i64,
+    /// The request being made right now. Its flags are already cleared, so a
+    /// snapshot taken meanwhile needs this to queue it again after a restart.
+    pub inflight: Option<Task>,
+    /// When the last job-count request for an already finished pipeline was
+    /// handed out; those are a nicety and only trickle.
+    #[serde(skip)]
+    pub trickled: i64,
+    /// GitHub's `owner:branch` of each mirrored PR, by number. An empty string
+    /// means it was looked up and there is none.
+    #[serde(default)]
+    pub labels: BTreeMap<u64, String>,
+    #[serde(skip)]
+    pub child_parent: HashMap<u64, u64>,
+    /// Refs whose pages must be re-rendered.
+    #[serde(skip)]
+    pub dirty_refs: HashSet<String>,
+    /// Bumped on every change; lets the snapshot writer skip idle periods.
+    #[serde(skip)]
+    pub version: u64,
+}
+
+/// `pr8031_some/branch` -> (8031, "some/branch"): the naming scheme of the
+/// GitHub -> GitLab mirror.
+pub fn pr_ref(ref_: &str) -> Option<(u64, &str)> {
+    let rest = ref_.strip_prefix("pr")?;
+    let (num, branch) = rest.split_once('_')?;
+    if num.is_empty() || num.len() > 12 || !num.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some((num.parse().ok()?, branch))
+}
+
+/// Only these states can have failed jobs worth a request. `success` pipelines
+/// only contain allowed failures, `canceled` ones keep whatever we saw before.
+fn wants_jobs(status: &str) -> bool {
+    matches!(status, "failed" | "running" | "canceling")
+}
+
+fn is_active(status: &str) -> bool {
+    matches!(status, "running" | "canceling")
+}
+
+fn is_final(status: &str) -> bool {
+    matches!(status, "success" | "failed" | "canceled" | "skipped")
+}
+
+fn sort_jobs(jobs: &mut [Job]) {
+    jobs.sort_by(|a, b| {
+        (a.allow_failure, &a.name, a.id).cmp(&(b.allow_failure, &b.name, b.id))
+    });
+}
+
+fn set_child_status(c: &mut Child, status: &str) {
+    if c.status != status {
+        c.status = status.to_string();
+    }
+    c.jobs_dirty = wants_jobs(status);
+    if status == "success" {
+        c.failed.clear();
+        c.truncated = false;
+    }
+}
+
+fn set_parent_status(p: &mut Pipeline, status: &str) {
+    if p.status != status {
+        p.status = status.to_string();
+    }
+    p.bridges_dirty = true;
+    p.jobs_dirty = wants_jobs(status);
+    // Running: progress. Just finished: the final size of the pipeline.
+    p.counts_dirty = is_active(status) || is_final(status);
+    if status == "success" {
+        p.failed.clear();
+        p.truncated = false;
+    }
+}
+
+impl State {
+    /// Call after deserializing a snapshot.
+    pub fn reindex(&mut self) {
+        if let Some(task) = self.inflight.take() {
+            self.requeue(task);
+        }
+        self.child_parent.clear();
+        for p in self.pipelines.values() {
+            for c in p.stacks.iter().filter_map(|s| s.child.as_ref()) {
+                self.child_parent.insert(c.id, p.id);
+            }
+            self.dirty_refs.insert(p.ref_.clone());
+        }
+    }
+
+    fn touch(&mut self, ref_: &str) {
+        self.version += 1;
+        if !self.dirty_refs.contains(ref_) {
+            self.dirty_refs.insert(ref_.to_string());
+        }
+    }
+
+    fn child_mut(&mut self, id: u64) -> Option<(&mut Child, String)> {
+        let pid = *self.child_parent.get(&id)?;
+        let p = self.pipelines.get_mut(&pid)?;
+        let ref_ = p.ref_.clone();
+        p.stacks
+            .iter_mut()
+            .filter_map(|s| s.child.as_mut())
+            .find(|c| c.id == id)
+            .map(|c| (c, ref_))
+    }
+
+    /// PR numbers whose GitHub label has not been looked up yet.
+    pub fn missing_labels(&self) -> std::collections::BTreeSet<u64> {
+        self.pipelines
+            .values()
+            .filter_map(|p| pr_ref(&p.ref_).map(|(n, _)| n))
+            .filter(|n| !self.labels.contains_key(n))
+            .collect()
+    }
+
+    pub fn set_label(&mut self, number: u64, label: String) {
+        self.labels.insert(number, label);
+        let refs: Vec<String> = self
+            .pipelines
+            .values()
+            .filter(|p| pr_ref(&p.ref_).map(|(n, _)| n) == Some(number))
+            .map(|p| p.ref_.clone())
+            .collect();
+        for ref_ in refs {
+            self.touch(&ref_);
+        }
+    }
+
+    /// `owner:branch` for a mirrored PR branch, once known. Test branches reuse
+    /// numbers of unrelated PRs, so the branch part has to agree.
+    pub fn label(&self, ref_: &str) -> Option<&str> {
+        let (number, branch) = pr_ref(ref_)?;
+        let label = self.labels.get(&number)?;
+        (label.split_once(':')?.1 == branch).then_some(label.as_str())
+    }
+
+    /// A top-level pipeline as seen by the list poll. Returns whether anything changed.
+    pub fn apply_parent(&mut self, a: Info) -> bool {
+        match self.pipelines.get_mut(&a.id) {
+            Some(p) => {
+                if a.updated <= p.updated && a.status == p.status {
+                    return false;
+                }
+                p.updated = p.updated.max(a.updated);
+                set_parent_status(p, &a.status);
+            }
+            None => {
+                let jobs_dirty = wants_jobs(&a.status);
+                let counts_dirty = is_active(&a.status);
+                self.pipelines.insert(
+                    a.id,
+                    Pipeline {
+                        id: a.id,
+                        ref_: a.ref_.clone(),
+                        sha: a.sha,
+                        status: a.status,
+                        source: a.source,
+                        created: a.created,
+                        updated: a.updated,
+                        stacks: Vec::new(),
+                        failed: Vec::new(),
+                        truncated: false,
+                        head: None,
+                        commit_dirty: pr_ref(&a.ref_).is_some(),
+                        bridges_dirty: true,
+                        jobs_dirty,
+                        counts_dirty,
+                        counted: false,
+                        checked: 0,
+                    },
+                );
+            }
+        }
+        self.touch(&a.ref_);
+        true
+    }
+
+    /// A child pipeline as seen by the list poll. An unknown child means some
+    /// parent grew a new downstream pipeline, so its trigger jobs are re-read.
+    pub fn apply_child(&mut self, a: Info) -> bool {
+        if let Some((c, ref_)) = self.child_mut(a.id) {
+            if a.updated <= c.updated && a.status == c.status {
+                return false;
+            }
+            c.updated = c.updated.max(a.updated);
+            set_child_status(c, &a.status);
+            self.touch(&ref_);
+            return true;
+        }
+        let mut found = false;
+        for p in self.pipelines.values_mut() {
+            if p.id < a.id && p.sha == a.sha && p.ref_ == a.ref_ {
+                p.bridges_dirty = true;
+                found = true;
+            }
+        }
+        if found {
+            self.version += 1;
+        }
+        found
+    }
+
+    /// A pipeline webhook. Webhooks carry no usable `updated_at`, so only the
+    /// status is taken and the detail fetch is scheduled.
+    pub fn apply_pipeline_event(&mut self, a: Info, parent: Option<u64>) -> bool {
+        if let Some(pid) = parent {
+            if let Some((c, ref_)) = self.child_mut(a.id) {
+                set_child_status(c, &a.status);
+                self.touch(&ref_);
+                return true;
+            }
+            return match self.pipelines.get_mut(&pid) {
+                Some(p) => {
+                    p.bridges_dirty = true;
+                    self.version += 1;
+                    true
+                }
+                None => false,
+            };
+        }
+        if a.source == "parent_pipeline" {
+            return false;
+        }
+        match self.pipelines.get_mut(&a.id) {
+            Some(p) => set_parent_status(p, &a.status),
+            None => {
+                // `updated` stays at creation time so the next list poll wins.
+                let mut a = a.clone();
+                a.updated = a.created;
+                return self.apply_parent(a);
+            }
+        }
+        self.touch(&a.ref_);
+        true
+    }
+
+    /// A job webhook: keeps the failed list current without any API request.
+    pub fn apply_job_event(&mut self, pipeline: u64, job: Job, status: &str) -> bool {
+        let (list, ref_) = if let Some(p) = self.pipelines.get_mut(&pipeline) {
+            let ref_ = p.ref_.clone();
+            (&mut p.failed, ref_)
+        } else if let Some((c, ref_)) = self.child_mut(pipeline) {
+            (&mut c.failed, ref_)
+        } else {
+            return false;
+        };
+        let before = list.len();
+        match status {
+            "failed" => {
+                if list.contains(&job) {
+                    return false;
+                }
+                // A newer attempt of the same job replaces older ones.
+                if list.iter().any(|j| j.name == job.name && j.id > job.id) {
+                    return false;
+                }
+                list.retain(|j| j.name != job.name);
+                list.push(job);
+                sort_jobs(list);
+            }
+            // A retry (new id, same name) or a late success supersedes the failure.
+            "created" | "pending" | "running" | "success" => {
+                list.retain(|j| !(j.name == job.name && j.id <= job.id));
+                if list.len() == before {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        self.touch(&ref_);
+        true
+    }
+
+    /// Result of the commit lookup: the PR head a test merge was built from.
+    pub fn apply_commit(&mut self, parent: u64, head: Option<String>) {
+        if let Some(p) = self.pipelines.get_mut(&parent) {
+            if p.head != head {
+                p.head = head;
+                let ref_ = p.ref_.clone();
+                self.touch(&ref_);
+            }
+        }
+    }
+
+    /// Result of `GET pipelines/:id/bridges`.
+    pub fn apply_bridges(&mut self, parent: u64, mut bridges: Vec<Bridge>) {
+        let Some(p) = self.pipelines.get_mut(&parent) else {
+            return;
+        };
+        // Retried trigger jobs show up twice; the newest one wins.
+        bridges.sort_by(|a, b| (&a.name, b.id).cmp(&(&b.name, a.id)));
+        bridges.dedup_by(|b, a| a.name == b.name);
+
+        let mut old: HashMap<u64, Child> = p
+            .stacks
+            .drain(..)
+            .filter_map(|s| s.child)
+            .map(|c| (c.id, c))
+            .collect();
+        let mut added = Vec::new();
+        for b in bridges {
+            let child = b.downstream.map(|(id, status, created, updated)| match old.remove(&id) {
+                Some(mut c) => {
+                    if updated > c.updated || (updated == c.updated && status != c.status) {
+                        c.updated = updated;
+                        set_child_status(&mut c, &status);
+                    }
+                    c
+                }
+                None => {
+                    added.push(id);
+                    Child {
+                        id,
+                        jobs_dirty: wants_jobs(&status),
+                        status,
+                        created,
+                        updated,
+                        failed: Vec::new(),
+                        truncated: false,
+                        checked: 0,
+                        jobs_total: 0,
+                        jobs_done: 0,
+                        jobs_failed: 0,
+                    }
+                }
+            });
+            let name = b.name.strip_suffix("-build").unwrap_or(&b.name).to_string();
+            p.stacks.push(Stack { name, status: b.status, child });
+        }
+        let ref_ = p.ref_.clone();
+        for id in old.into_keys() {
+            self.child_parent.remove(&id);
+        }
+        for id in added {
+            self.child_parent.insert(id, parent);
+        }
+        self.touch(&ref_);
+    }
+
+    /// Job counts: failed jobs of the parent itself, and (child, all, finished,
+    /// failed) for its children. One request covers all of them, so this also
+    /// serves as the cheap check for "did anything new fail": failed jobs are
+    /// only re-read where the count no longer matches the list we hold.
+    pub fn apply_counts(&mut self, parent: u64, own_failed: u32, counts: Vec<(u64, u32, u32, u32)>) {
+        let Some(p) = self.pipelines.get_mut(&parent) else {
+            return;
+        };
+        let mut changed = false;
+        if !p.truncated && p.failed.len() as u32 != own_failed && wants_jobs(&p.status) {
+            p.jobs_dirty = true;
+        }
+        for (id, total, done, failed) in counts {
+            let Some(c) = p.stacks.iter_mut().filter_map(|s| s.child.as_mut()).find(|c| c.id == id) else {
+                // A child we have not seen: the trigger jobs need re-reading.
+                p.bridges_dirty = true;
+                continue;
+            };
+            changed |= (c.jobs_total, c.jobs_done, c.jobs_failed) != (total, done, failed);
+            (c.jobs_total, c.jobs_done, c.jobs_failed) = (total, done, failed);
+            if !c.truncated && c.failed.len() as u32 != failed && wants_jobs(&c.status) {
+                c.jobs_dirty = true;
+            }
+        }
+        let ref_ = p.ref_.clone();
+        if changed {
+            self.touch(&ref_);
+        }
+    }
+
+    /// Result of `GET pipelines/:id/jobs?scope[]=failed` for a parent
+    /// (`child == None`) or one of its children.
+    pub fn apply_jobs(&mut self, parent: u64, child: Option<u64>, mut jobs: Vec<Job>, truncated: bool) {
+        sort_jobs(&mut jobs);
+        let Some(p) = self.pipelines.get_mut(&parent) else {
+            return;
+        };
+        let ref_ = p.ref_.clone();
+        let changed = match child {
+            None => {
+                let changed = p.failed != jobs || p.truncated != truncated;
+                p.failed = jobs;
+                p.truncated = truncated;
+                changed
+            }
+            Some(id) => {
+                let Some(c) = p.stacks.iter_mut().filter_map(|s| s.child.as_mut()).find(|c| c.id == id)
+                else {
+                    return;
+                };
+                let changed = c.failed != jobs || c.truncated != truncated;
+                c.failed = jobs;
+                c.truncated = truncated;
+                changed
+            }
+        };
+        if changed {
+            self.touch(&ref_);
+        }
+    }
+
+    /// Picks the most urgent request to make and marks it as taken. Pending
+    /// detail goes newest pipeline first, a parent before its children, so the
+    /// most recent pipelines are complete first. After that, whichever running
+    /// pipeline was looked at longest ago.
+    pub fn next_task(&mut self, now: i64, refresh: i64) -> Option<Task> {
+        let task = self.pick(now, refresh);
+        if task.is_some() {
+            self.inflight = task;
+            self.version += 1;
+        }
+        task
+    }
+
+    /// The task from `next_task` completed.
+    pub fn done(&mut self) {
+        self.inflight = None;
+        self.version += 1;
+    }
+
+    fn pick(&mut self, now: i64, refresh: i64) -> Option<Task> {
+        for p in self.pipelines.values_mut().rev() {
+            if p.commit_dirty || p.bridges_dirty || p.jobs_dirty || p.counts_dirty {
+                let task = Task::Parent {
+                    id: p.id,
+                    commit: p.commit_dirty,
+                    bridges: p.bridges_dirty,
+                    jobs: p.jobs_dirty,
+                    counts: p.counts_dirty,
+                };
+                p.commit_dirty = false;
+                p.bridges_dirty = false;
+                p.jobs_dirty = false;
+                p.counted |= p.counts_dirty;
+                p.counts_dirty = false;
+                p.checked = now;
+                return Some(task);
+            }
+            let children = p.stacks.iter_mut().filter_map(|s| s.child.as_mut());
+            if let Some(c) = children.filter(|c| c.jobs_dirty).max_by_key(|c| c.id) {
+                c.jobs_dirty = false;
+                c.checked = now;
+                return Some(Task::Child { parent: p.id, id: c.id });
+            }
+        }
+
+        let mut stale: Option<(i64, u64, Option<u64>)> = None;
+        for p in self.pipelines.values() {
+            if is_active(&p.status) && p.checked + refresh <= now && stale.map_or(true, |s| p.checked < s.0) {
+                stale = Some((p.checked, p.id, None));
+            }
+            // Children are re-read when their parent's job counts say something
+            // new failed; this is only a slow safety net behind that.
+            for c in p.stacks.iter().filter_map(|s| s.child.as_ref()) {
+                if is_active(&c.status) && c.checked + 6 * refresh <= now && stale.map_or(true, |s| c.checked < s.0) {
+                    stale = Some((c.checked, p.id, Some(c.id)));
+                }
+            }
+        }
+        let Some((_, parent, child)) = stale else {
+            // Nothing else to do: sizes of pipelines that finished before we
+            // were watching, newest first, at most one every 20 seconds.
+            if now - self.trickled < 20 {
+                return None;
+            }
+            let p = self.pipelines.values_mut().rev().find(|p| {
+                !p.counted && is_final(&p.status) && p.stacks.iter().any(|s| s.child.is_some())
+            })?;
+            p.counted = true;
+            self.trickled = now;
+            return Some(Task::Parent { id: p.id, commit: false, bridges: false, jobs: false, counts: true });
+        };
+        let p = self.pipelines.get_mut(&parent)?;
+        match child {
+            Some(id) => {
+                let c = p.stacks.iter_mut().filter_map(|s| s.child.as_mut()).find(|c| c.id == id)?;
+                c.checked = now;
+                Some(Task::Child { parent, id })
+            }
+            None => {
+                p.checked = now;
+                p.counted = true;
+                // Trigger jobs only need re-reading while a stack may still spawn.
+                // The parent's own failed jobs follow from the counts.
+                let bridges = p.stacks.iter().any(|s| s.child.is_none() && !is_final(&s.status));
+                Some(Task::Parent { id: parent, commit: false, bridges, jobs: false, counts: true })
+            }
+        }
+    }
+
+    /// Puts a failed task back in the queue.
+    pub fn requeue(&mut self, task: Task) {
+        self.inflight = None;
+        self.version += 1;
+        match task {
+            Task::Parent { id, commit, bridges, jobs, counts } => {
+                if let Some(p) = self.pipelines.get_mut(&id) {
+                    p.counts_dirty |= counts;
+                    p.commit_dirty |= commit;
+                    p.bridges_dirty |= bridges;
+                    p.jobs_dirty |= jobs;
+                }
+            }
+            Task::Child { parent, id } => {
+                if let Some(c) = self
+                    .pipelines
+                    .get_mut(&parent)
+                    .and_then(|p| p.stacks.iter_mut().filter_map(|s| s.child.as_mut()).find(|c| c.id == id))
+                {
+                    c.jobs_dirty = true;
+                }
+            }
+        }
+    }
+
+    pub fn remove(&mut self, parent: u64) {
+        if let Some(p) = self.pipelines.remove(&parent) {
+            for c in p.stacks.iter().filter_map(|s| s.child.as_ref()) {
+                self.child_parent.remove(&c.id);
+            }
+            self.touch(&p.ref_);
+        }
+    }
+
+    /// Drops everything not touched since `cutoff`.
+    pub fn prune(&mut self, cutoff: i64) -> usize {
+        let old: Vec<u64> = self
+            .pipelines
+            .values()
+            .filter(|p| p.updated.max(p.created) < cutoff)
+            .map(|p| p.id)
+            .collect();
+        for id in &old {
+            self.remove(*id);
+        }
+        if !old.is_empty() {
+            let tracked: HashSet<u64> =
+                self.pipelines.values().filter_map(|p| pr_ref(&p.ref_).map(|(n, _)| n)).collect();
+            self.labels.retain(|n, _| tracked.contains(n));
+        }
+        old.len()
+    }
+
+    /// Number of detail requests still owed (shown while backfilling).
+    pub fn backlog(&self) -> usize {
+        self.pipelines
+            .values()
+            .map(|p| {
+                (p.commit_dirty || p.bridges_dirty || p.jobs_dirty || p.counts_dirty) as usize
+                    + p.stacks
+                        .iter()
+                        .filter_map(|s| s.child.as_ref())
+                        .filter(|c| c.jobs_dirty)
+                        .count()
+            })
+            .sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(id: u64, status: &str, updated: i64) -> Info {
+        Info {
+            id,
+            ref_: "pr1_x".into(),
+            sha: "abc".into(),
+            status: status.into(),
+            source: "push".into(),
+            created: 100,
+            updated,
+        }
+    }
+
+    fn job(id: u64, name: &str) -> Job {
+        Job { id, name: name.into(), stage: "s".into(), allow_failure: false, reason: "script_failure".into() }
+    }
+
+    fn bridge(id: u64, name: &str, status: &str, down: Option<(u64, &str)>) -> Bridge {
+        Bridge {
+            id,
+            name: name.into(),
+            status: status.into(),
+            downstream: down.map(|(id, s)| (id, s.to_string(), 110, 120)),
+        }
+    }
+
+    #[test]
+    fn parent_child_flow() {
+        let mut s = State::default();
+        assert!(s.apply_parent(info(10, "running", 100)));
+        assert!(!s.apply_parent(info(10, "running", 100)));
+        // Unknown child with matching sha marks the parent's bridges dirty.
+        s.pipelines.get_mut(&10).unwrap().bridges_dirty = false;
+        s.pipelines.get_mut(&10).unwrap().jobs_dirty = false;
+        assert!(s.apply_child(info(11, "running", 120)));
+        assert_eq!(
+            s.next_task(1000, 60),
+            Some(Task::Parent { id: 10, commit: true, bridges: true, jobs: false, counts: true })
+        );
+        s.apply_commit(10, Some("def".into()));
+
+        s.apply_bridges(
+            10,
+            vec![
+                bridge(1, "e4s-build", "running", Some((11, "running"))),
+                bridge(2, "hep-build", "skipped", None),
+                bridge(3, "e4s-build", "failed", Some((9, "failed"))),
+            ],
+        );
+        let p = &s.pipelines[&10];
+        assert_eq!(p.stacks.len(), 2);
+        assert_eq!(p.stacks[0].name, "e4s");
+        assert_eq!(p.stacks[0].child.as_ref().unwrap().id, 9, "newest bridge wins");
+        assert_eq!(s.child_parent.get(&9), Some(&10));
+
+        // The failed child wants its jobs; then nothing is left until refresh is due.
+        assert_eq!(s.next_task(1000, 60), Some(Task::Child { parent: 10, id: 9 }));
+        s.apply_jobs(10, Some(9), vec![job(5, "zlib"), job(4, "hdf5")], false);
+        assert_eq!(s.pipelines[&10].failed_count(), 2);
+        assert_eq!(s.pipelines[&10].stacks[0].child.as_ref().unwrap().failed[0].name, "hdf5");
+        assert_eq!(s.next_task(1000, 60), None);
+        // The running parent becomes due for a refresh later.
+        assert_eq!(
+            s.next_task(1061, 60),
+            Some(Task::Parent { id: 10, commit: false, bridges: false, jobs: false, counts: true })
+        );
+        assert_eq!(s.next_task(1061, 60), None);
+
+        // Job counts: progress, and a mismatch with the failed list queues a re-read.
+        s.apply_counts(10, 0, vec![(9, 40, 30, 2), (777, 5, 0, 0)]);
+        assert_eq!(s.pipelines[&10].jobs_progress(), Some((30, 40)));
+        assert_eq!(s.pipelines[&10].unstarted(), 0, "hep was skipped, nothing more to come");
+        assert!(s.pipelines[&10].bridges_dirty, "unknown child");
+        assert_eq!(s.pipelines[&10].loading(), Vec::<&str>::new(), "2 failed, 2 known");
+        s.apply_counts(10, 1, vec![(9, 40, 31, 3)]);
+        assert_eq!(s.pipelines[&10].loading(), ["the parent pipeline", "e4s"]);
+        s.pipelines.get_mut(&10).unwrap().jobs_dirty = false;
+        s.pipelines.get_mut(&10).unwrap().bridges_dirty = false;
+        assert_eq!(s.next_task(1061, 60), Some(Task::Child { parent: 10, id: 9 }));
+
+        // Child goes green: failures are dropped.
+        assert!(s.apply_child(info(9, "success", 130)));
+        assert_eq!(s.pipelines[&10].failed_count(), 0);
+
+        assert_eq!(s.prune(50), 0);
+        assert_eq!(s.prune(500), 1);
+        assert!(s.child_parent.is_empty());
+    }
+
+    #[test]
+    fn snapshot_requeues_inflight_task() {
+        let mut s = State::default();
+        s.apply_parent(info(10, "failed", 100));
+        s.apply_parent(info(20, "success", 100));
+        let first = s.next_task(1000, 60).unwrap();
+        assert!(matches!(first, Task::Parent { id: 20, .. }), "newest first");
+        // Snapshot taken while the request for 20 is in flight, then a restart.
+        let mut s: State = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        s.reindex();
+        assert_eq!(s.next_task(1000, 60), Some(first));
+        s.done();
+        assert!(matches!(s.next_task(1000, 60), Some(Task::Parent { id: 10, jobs: true, .. })));
+        s.done();
+        assert_eq!(s.next_task(1000, 60), None);
+        assert_eq!(s.inflight, None);
+
+        // Sizes of pipelines that were already finished trickle in, one per 20 s.
+        for id in [10, 20] {
+            s.apply_bridges(id, vec![bridge(id, "e4s-build", "success", Some((id + 1, "success")))]);
+            s.pipelines.get_mut(&id).unwrap().counted = false;
+        }
+        let size = |id| Some(Task::Parent { id, commit: false, bridges: false, jobs: false, counts: true });
+        assert_eq!(s.next_task(1000, 60), size(20));
+        assert_eq!(s.next_task(1010, 60), None);
+        assert_eq!(s.next_task(1020, 60), size(10));
+        assert_eq!(s.next_task(1040, 60), None);
+    }
+
+    #[test]
+    fn labels() {
+        let mut s = State::default();
+        s.apply_parent(info(10, "failed", 100));
+        assert_eq!(s.missing_labels().into_iter().collect::<Vec<_>>(), [1]);
+        s.dirty_refs.clear();
+        s.set_label(1, "alice:x".into());
+        assert_eq!(s.label("pr1_x"), Some("alice:x"));
+        assert!(s.dirty_refs.contains("pr1_x") && s.missing_labels().is_empty());
+        // A label for another branch (reused number) or "not found" is not shown.
+        s.set_label(1, "bob:other".into());
+        assert_eq!(s.label("pr1_x"), None);
+        s.set_label(1, String::new());
+        assert_eq!(s.label("pr1_x"), None);
+        assert!(s.missing_labels().is_empty());
+        s.prune(500);
+        assert!(s.labels.is_empty());
+    }
+
+    #[test]
+    fn pr_refs() {
+        assert_eq!(pr_ref("pr8031_hdf5_vol/cmake-defines"), Some((8031, "hdf5_vol/cmake-defines")));
+        assert_eq!(pr_ref("develop"), None);
+        assert_eq!(pr_ref("pr_x"), None);
+        assert_eq!(pr_ref("prefix_1"), None);
+    }
+
+    #[test]
+    fn job_events() {
+        let mut s = State::default();
+        s.apply_parent(info(10, "running", 100));
+        s.apply_bridges(10, vec![bridge(1, "e4s-build", "running", Some((11, "running")))]);
+        assert!(s.apply_job_event(11, job(5, "zlib"), "failed"));
+        assert!(!s.apply_job_event(11, job(5, "zlib"), "failed"));
+        assert!(!s.apply_job_event(99, job(5, "zlib"), "failed"));
+        assert_eq!(s.pipelines[&10].failed_count(), 1);
+        // Late event for an older attempt is ignored; a retry clears the failure.
+        assert!(!s.apply_job_event(11, job(3, "zlib"), "failed"));
+        assert!(s.apply_job_event(11, job(6, "zlib"), "pending"));
+        assert_eq!(s.pipelines[&10].failed_count(), 0);
+        // Parent-level job.
+        assert!(s.apply_job_event(10, job(7, "e4s-generate"), "failed"));
+        assert_eq!(s.pipelines[&10].failed.len(), 1);
+    }
+
+    #[test]
+    fn pipeline_events() {
+        let mut s = State::default();
+        assert!(s.apply_pipeline_event(info(10, "running", 0), None));
+        assert!(s.apply_pipeline_event(info(11, "running", 0), Some(10)));
+        s.apply_bridges(10, vec![bridge(1, "e4s-build", "running", Some((11, "running")))]);
+        assert!(s.apply_pipeline_event(info(11, "failed", 0), Some(10)));
+        let c = s.pipelines[&10].stacks[0].child.as_ref().unwrap();
+        assert_eq!((c.status.as_str(), c.jobs_dirty), ("failed", true));
+        // The list poll later reports a real updated_at and still wins.
+        assert!(s.apply_parent(info(10, "failed", 200)));
+        assert_eq!(s.pipelines[&10].status, "failed");
+    }
+}

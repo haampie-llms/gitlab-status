@@ -1,0 +1,1493 @@
+//! Turns the state into static files: plain HTML plus a `.gz` twin for nginx's
+//! `gzip_static`. Only pages of refs that changed are regenerated, and a file is
+//! only replaced when its content differs, so nginx's ETags stay stable.
+
+use crate::state::{pr_ref, Job, Pipeline, State};
+use crate::{log, time, Config, Shared};
+use flate2::{write::GzEncoder, Compression};
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
+use std::hash::{Hash, Hasher};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+/// Most pipelines shown on one branch page (`develop` gets one per merge).
+const MAX_PER_PAGE: usize = 40;
+
+pub struct Site {
+    root: PathBuf,
+    /// Content hash of every file written, by path relative to `root`.
+    hashes: HashMap<String, u64>,
+    /// Files generated for each ref, to delete them when the ref expires.
+    by_ref: HashMap<String, Vec<String>>,
+    /// When the overview was last rendered; its sections depend on the clock.
+    index_at: i64,
+    first_pass: bool,
+}
+
+impl Site {
+    pub fn new(root: PathBuf) -> Self {
+        Site { root, hashes: HashMap::new(), by_ref: HashMap::new(), index_at: 0, first_pass: true }
+    }
+
+    fn put(&mut self, rel: &str, body: &str) {
+        let mut h = DefaultHasher::new();
+        body.hash(&mut h);
+        let hash = h.finish();
+        if self.hashes.get(rel) == Some(&hash) {
+            return;
+        }
+        let mut gz = GzEncoder::new(Vec::with_capacity(body.len() / 4 + 64), Compression::new(6));
+        let res = gz
+            .write_all(body.as_bytes())
+            .and_then(|_| gz.finish())
+            .and_then(|gz| {
+                let path = self.root.join(rel);
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                replace(&path, body.as_bytes())?;
+                replace(&with_suffix(&path, ".gz"), &gz)
+            });
+        match res {
+            Ok(()) => {
+                self.hashes.insert(rel.to_string(), hash);
+            }
+            Err(e) => log(&format!("cannot write {rel}: {e}")),
+        }
+    }
+
+    fn del(&mut self, rel: &str) {
+        self.hashes.remove(rel);
+        let path = self.root.join(rel);
+        let _ = std::fs::remove_file(with_suffix(&path, ".gz"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Removes pages left behind by a previous run. Only looks below the
+    /// repository directory, which holds nothing but generated pages.
+    fn sweep(&self, repo: &str) {
+        fn walk(site: &Site, dir: &Path, removed: &mut usize) {
+            let Ok(entries) = std::fs::read_dir(dir) else { return };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                match entry.file_type() {
+                    Ok(t) if t.is_dir() => {
+                        walk(site, &path, removed);
+                        let _ = std::fs::remove_dir(&path); // only succeeds when empty
+                    }
+                    Ok(t) if t.is_file() => {
+                        let rel = path.strip_prefix(&site.root).ok().and_then(|p| p.to_str());
+                        let known = rel.map_or(false, |rel| {
+                            site.hashes.contains_key(rel.strip_suffix(".gz").unwrap_or(rel))
+                        });
+                        if !known && std::fs::remove_file(&path).is_ok() {
+                            *removed += 1;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut removed = 0;
+        walk(self, &self.root.join(repo), &mut removed);
+        if removed > 0 {
+            log(&format!("removed {removed} stale files from a previous run"));
+        }
+    }
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(suffix);
+    PathBuf::from(s)
+}
+
+/// Readers (nginx) never see a half-written file.
+fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let tmp = with_suffix(path, ".tmp");
+    std::fs::write(&tmp, data)?;
+    std::fs::rename(&tmp, path)
+}
+
+fn is_sha(s: &str) -> bool {
+    s.len() == 40 && s.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Site path (without `.html`) of the page for a ref, GitHub style:
+/// `/<repo>/pull/<n>` for mirrored PRs, `/<repo>/tree/<branch>` otherwise.
+fn ref_url(cfg: &Config, ref_: &str) -> Option<String> {
+    if let Some((n, _)) = pr_ref(ref_) {
+        return Some(format!("/{}/pull/{n}", cfg.github_repo));
+    }
+    // Refs become file names: refuse anything that could leave the directory.
+    let safe = !ref_.is_empty()
+        && !ref_.contains('\0')
+        && ref_.split('/').all(|part| !part.is_empty() && part != "." && part != "..");
+    safe.then(|| format!("/{}/tree/{ref_}", cfg.github_repo))
+}
+
+struct Esc<'a>(&'a str);
+
+impl std::fmt::Display for Esc<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let mut rest = self.0;
+        while let Some(i) = rest.find(['&', '<', '>', '"', '\'']) {
+            f.write_str(&rest[..i])?;
+            f.write_str(match rest.as_bytes()[i] {
+                b'&' => "&amp;",
+                b'<' => "&lt;",
+                b'>' => "&gt;",
+                b'"' => "&quot;",
+                _ => "&#39;",
+            })?;
+            rest = &rest[i + 1..];
+        }
+        f.write_str(rest)
+    }
+}
+
+/// Percent-encodes a path for use in an href (slashes are kept).
+struct Href<'a>(&'a str);
+
+impl std::fmt::Display for Href<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        for b in self.0.bytes() {
+            if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+                f.write_str(std::str::from_utf8(&[b]).unwrap())?;
+            } else {
+                write!(f, "%{b:02X}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `2026-11-30 23:26 UTC`
+fn when(t: i64) -> String {
+    let iso = time::iso(t);
+    format!("{} {} UTC", &iso[..10], &iso[11..16])
+}
+
+/// `11-30 23:26`, for table cells (the column header says UTC).
+fn when_short(t: i64) -> String {
+    let iso = time::iso(t);
+    format!("{} {}", &iso[5..10], &iso[11..16])
+}
+
+/// As many names as fit in `max` characters, then `+N`.
+fn clip_list(names: &[&str], max: usize) -> String {
+    let mut out = String::new();
+    for (i, name) in names.iter().enumerate() {
+        if i > 0 && out.len() + name.len() + 2 > max {
+            let _ = write!(out, ", +{}", names.len() - i);
+            break;
+        }
+        if i > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(name);
+    }
+    out
+}
+
+fn took(secs: i64) -> String {
+    match secs {
+        s if s < 60 => format!("{s}s"),
+        s if s < 3600 => format!("{}m {}s", s / 60, s % 60),
+        s => format!("{}h {}m", s / 3600, s % 3600 / 60),
+    }
+}
+
+fn class(status: &str) -> &'static str {
+    match status {
+        "success" => "success",
+        "failed" => "failed",
+        "running" => "running",
+        _ => "other",
+    }
+}
+
+fn rank(status: &str) -> u8 {
+    match status {
+        "failed" => 0,
+        "running" => 1,
+        "canceling" => 2,
+        "pending" => 3,
+        "created" => 4,
+        "manual" => 6,
+        "success" => 7,
+        "canceled" => 8,
+        "skipped" => 9,
+        _ => 5,
+    }
+}
+
+const STYLE: &str = "\
+:root { color-scheme: light dark; --bg: #fff; --fg: #1f2328; --dim: #656d76; --line: #d0d7de;
+  --head: #f6f8fa; --hover: #f3f4f6; --link: #0969da; --ok: #1a7f37; --bad: #cf222e; --run: #9a6700; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --dim: #8b949e; --line: #30363d;
+    --head: #161b22; --hover: #1c2128; --link: #58a6ff; --ok: #3fb950; --bad: #f85149; --run: #d29922; }
+}
+body { font-family: sans-serif; max-width: 84em; margin: 1em auto; padding: 0 1em;
+  background: var(--bg); color: var(--fg); }
+a, a:visited { color: var(--link); }
+table { border-collapse: collapse; table-layout: fixed; width: 100%; min-width: 50em; }
+th, td { border: 1px solid var(--line); padding: 3px 8px; text-align: left;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+th { background: var(--head); position: sticky; top: 0; }
+th[scope=row] { position: static; }
+table.fit { width: auto; min-width: 0; table-layout: auto; }
+p.sub { color: var(--dim); }
+tr:hover td { background: var(--hover); }
+col.status { width: 7em; } col.pr { width: 5em; } col.progress { width: 9.5em; }
+col.jobs { width: 5.5em; } col.count { width: 7em; }
+col.stacks { width: 11em; } col.time { width: 9em; } col.id { width: 6em; }
+col.stack { width: 17em; } col.stage { width: 10.5em; } col.reason { width: 17em; }
+col.log { width: 5.5em; }
+iframe { border: 0; width: 100%; height: 1.6em; }
+.success { color: var(--ok); }
+.failed { color: var(--bad); font-weight: bold; }
+.running { color: var(--run); }
+.other, .allowed, .allowed a { color: var(--dim); }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.bar { display: inline-block; width: 5em; height: 0.55em; margin-right: 0.5em;
+  background: var(--line); border-radius: 0.3em; overflow: hidden; }
+.bar > span { display: block; height: 100%; background: var(--run); }
+.bar.bad > span { background: var(--bad); }
+.pct { display: inline-block; width: 2.6em; text-align: right; font-variant-numeric: tabular-nums; }
+";
+
+/// A mark next to the status word, so that it does not rest on color alone.
+fn symbol(status: &str) -> &'static str {
+    match status {
+        "success" => "✓",
+        "failed" => "✗",
+        "running" => "●",
+        "canceled" | "skipped" => "–",
+        _ => "○",
+    }
+}
+
+/// `text` is the site path of the page's plain-text twin, if it has one.
+/// `status` colors the tab icon, so a pipeline's state shows in the tab bar.
+fn page_start(out: &mut String, title: &str, text: Option<&str>, status: Option<&str>) {
+    let color = match status {
+        Some("failed") => "cf222e",
+        Some("success") => "1a7f37",
+        Some("running") => "bf8700",
+        _ => "888888",
+    };
+    let _ = write!(
+        out,
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+         <meta name=\"color-scheme\" content=\"light dark\">\n\
+         <meta http-equiv=\"refresh\" content=\"60\">\n\
+         <title>{}</title>\n\
+         <link rel=\"icon\" href=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' \
+         viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23{color}'/%3E%3C/svg%3E\">\n",
+        Esc(title)
+    );
+    if let Some(text) = text {
+        let _ = write!(out, "<link rel=\"alternate\" type=\"text/plain\" href=\"{}\">\n", Href(text));
+    }
+    let _ = write!(out, "<style>\n{STYLE}</style>\n</head>\n<body>\n");
+}
+
+/// When the data was last synced; a tiny page of its own so that it stays
+/// current without regenerating every page.
+fn sync_frame(out: &mut String) {
+    out.push_str("<iframe src=\"/sync.html\" title=\"sync status\"></iframe>\n");
+}
+
+fn page_end(out: &mut String) {
+    out.push_str("</body>\n</html>\n");
+}
+
+struct Links<'a> {
+    cfg: &'a Config,
+}
+
+impl Links<'_> {
+    fn pipeline(&self, id: u64) -> String {
+        format!("{}/{}/-/pipelines/{id}", self.cfg.gitlab_url, self.cfg.project)
+    }
+    fn job(&self, id: u64) -> String {
+        format!("{}/{}/-/jobs/{id}", self.cfg.gitlab_url, self.cfg.project)
+    }
+    fn github(&self, rest: &str) -> String {
+        format!("https://github.com/{}/{rest}", self.cfg.github_repo)
+    }
+}
+
+/// `2 failed (e4s, radiuss), 1 running, 5 success, 11 skipped` (plain text)
+fn stack_summary(p: &Pipeline) -> String {
+    let mut groups: BTreeMap<(u8, &str), Vec<&str>> = BTreeMap::new();
+    for s in &p.stacks {
+        let status = s.effective_status();
+        groups.entry((rank(status), status)).or_default().push(&s.name);
+    }
+    let mut out = String::new();
+    for ((_, status), names) in groups {
+        if !out.is_empty() {
+            out.push_str(", ");
+        }
+        let _ = write!(out, "{} {status}", names.len());
+        if status == "failed" {
+            let _ = write!(out, " ({})", names.join(", "));
+        }
+    }
+    out
+}
+
+fn job_row(out: &mut String, links: &Links, stack: &str, job: &Job) {
+    // Cells that may be cut off carry the full text as a tooltip.
+    let _ = write!(
+        out,
+        "<tr{}><td title=\"{stack}\">{stack}</td><td title=\"{name}\"><a href=\"{url}\">{}</a></td>\
+         <td>{}</td><td>{}{}</td><td><a href=\"{url}/raw\">raw log</a></td></tr>\n",
+        if job.allow_failure { " class=\"allowed\"" } else { "" },
+        Esc(&short_name(&job.name)),
+        Esc(&job.stage),
+        Esc(&job.reason),
+        if job.allow_failure { " (allowed)" } else { "" },
+        stack = Esc(stack),
+        name = Esc(&job.name),
+        url = Esc(&links.job(job.id)),
+    );
+}
+
+fn fact(out: &mut String, name: &str, class: &str, value: &str) {
+    let _ = write!(out, "<tr><th scope=\"row\">{name}</th><td");
+    if !class.is_empty() {
+        let _ = write!(out, " class=\"{class}\"");
+    }
+    let _ = write!(out, ">{value}</td></tr>\n");
+}
+
+/// The body of a pull request, branch or commit page. The newest pipeline is
+/// the subject: its facts, its failed jobs across all child pipelines, and the
+/// stacks that need attention. Superseded pipelines are one table row each.
+/// `lead` are fact rows (name, HTML) that identify the page, shown first.
+fn detail(out: &mut String, cfg: &Config, lead: &[(&str, String)], pipes: &[&Pipeline]) {
+    let Some(p) = pipes.first() else { return };
+    let links = Links { cfg };
+    let short = |sha: &str| sha.get(..10).unwrap_or(sha).to_string();
+    let loaded = !(p.bridges_dirty && p.stacks.is_empty());
+
+    // Hard failures first, allowed failures after, each ordered by stack.
+    let mut rows: Vec<(&str, &Job)> = p.failed.iter().map(|j| ("", j)).collect();
+    let mut truncated: Vec<&str> = Vec::new();
+    if p.truncated {
+        truncated.push("the parent pipeline");
+    }
+    for s in &p.stacks {
+        if let Some(c) = &s.child {
+            rows.extend(c.failed.iter().map(|j| (s.name.as_str(), j)));
+            if c.truncated {
+                truncated.push(&s.name);
+            }
+        }
+    }
+    rows.sort_by_key(|(_, j)| j.allow_failure);
+    let hard = rows.iter().filter(|(_, j)| !j.allow_failure).count();
+    let allowed = rows.len() - hard;
+    let going = !is_done(&p.status);
+
+    // ---- facts
+    out.push_str("<table class=\"fit\">\n");
+    for (name, value) in lead {
+        fact(out, name, "", value);
+    }
+    fact(out, "Status", class(&p.status), &format!("{} {}", symbol(&p.status), Esc(&p.status)));
+    match p.jobs_progress() {
+        Some((done, total)) if going => {
+            let value = match p.unstarted() {
+                0 => format!(
+                    "{} of {} done ({}%)",
+                    thousands(done),
+                    thousands(total),
+                    done as u64 * 100 / total.max(1) as u64
+                ),
+                n => format!(
+                    "{} of {} done so far, {n} of {} stacks have not started",
+                    thousands(done),
+                    thousands(total),
+                    p.stacks.len()
+                ),
+            };
+            fact(out, "Jobs", "", &value);
+        }
+        Some((_, total)) => fact(out, "Jobs", "", &thousands(total)),
+        None => {}
+    }
+    let mut failed = match (loaded, hard) {
+        (false, _) => "not loaded yet".to_string(),
+        (true, 0) if going => "none so far".to_string(),
+        (true, 0) => "none".to_string(),
+        // Only real failures are marked; allowed ones are a side note.
+        (true, n) => format!("<span class=\"failed\">{n}</span>"),
+    };
+    if allowed > 0 {
+        let _ = write!(failed, ", and {allowed} allowed to fail");
+    }
+    let loading = p.loading();
+    if loaded && !loading.is_empty() {
+        let _ = write!(failed, " (still loading: {})", Esc(&loading.join(", ")));
+    }
+    fact(out, "Failed jobs", "", &failed);
+    fact(
+        out,
+        "Pipeline",
+        "",
+        &format!("<a href=\"{}\">{}</a>", Esc(&links.pipeline(p.id)), p.id),
+    );
+    let commit = match &p.head {
+        Some(head) => format!(
+            "<a href=\"{}\"><code>{}</code></a> (CI merge commit <code>{}</code>)",
+            Esc(&links.github(&format!("commit/{head}"))),
+            Esc(&short(head)),
+            Esc(&short(&p.sha)),
+        ),
+        None => format!("<code>{}</code>", Esc(&short(&p.sha))),
+    };
+    fact(out, "Commit", "", &commit);
+    fact(out, "Started", "", &when(p.created));
+    if going {
+        fact(out, "Last change", "", &when(p.updated));
+    } else {
+        let value = format!("{} (took {})", when(p.updated), took((p.updated - p.created).max(0)));
+        fact(out, "Finished", "", &value);
+    }
+    out.push_str("</table>\n");
+
+    // ---- failed jobs
+    if !rows.is_empty() {
+        out.push_str(
+            "<h2>Failed jobs</h2>\n<table>\n\
+             <colgroup><col class=\"stack\"><col><col class=\"stage\"><col class=\"reason\">\
+             <col class=\"log\"></colgroup>\n\
+             <tr><th>Stack</th><th>Job</th><th>Stage</th><th>Reason</th><th>Log</th></tr>\n",
+        );
+        for (stack, job) in rows {
+            job_row(out, &links, stack, job);
+        }
+        out.push_str("</table>\n");
+    }
+    if !truncated.is_empty() {
+        let _ = write!(
+            out,
+            "<p class=\"sub\">Only the first 200 failed jobs are listed for: {}.</p>\n",
+            Esc(&truncated.join(", "))
+        );
+    }
+
+    // ---- stacks: a row for each one that needs attention, counts for the rest
+    if !p.stacks.is_empty() {
+        const QUIET: [(&str, &str); 4] = [
+            ("success", "passed"),
+            ("skipped", "skipped"),
+            ("canceled", "canceled"),
+            ("created", "not started yet"),
+        ];
+        let quiet = |status: &str| QUIET.iter().any(|q| q.0 == status);
+        let mut active: Vec<&crate::state::Stack> =
+            p.stacks.iter().filter(|s| !quiet(s.effective_status())).collect();
+        active.sort_by_key(|s| (rank(s.effective_status()), s.name.as_str()));
+        out.push_str("<h2>Stacks</h2>\n");
+        if !active.is_empty() {
+            out.push_str(
+                "<table class=\"fit\">\n<tr><th>Stack</th><th>Status</th><th>Progress</th><th>Jobs</th>\
+                 <th>Failed jobs</th></tr>\n",
+            );
+            for s in active {
+                let status = s.effective_status();
+                out.push_str("<tr><td>");
+                match &s.child {
+                    Some(c) => {
+                        let _ = write!(out, "<a href=\"{}\">{}</a>", Esc(&links.pipeline(c.id)), Esc(&s.name));
+                    }
+                    None => {
+                        let _ = write!(out, "{}", Esc(&s.name));
+                    }
+                }
+                let failed = s.child.as_ref().map_or(0, |c| c.failed.iter().filter(|j| !j.allow_failure).count());
+                let counts = s.child.as_ref().filter(|c| c.jobs_total > 0).map(|c| (c.jobs_done, c.jobs_total));
+                let progress = if is_done(status) {
+                    "<td></td>".to_string()
+                } else {
+                    progress_cell(counts, failed > 0, 0)
+                };
+                let _ = write!(
+                    out,
+                    "</td><td class=\"{}\">{} {}</td>{progress}{}<td class=\"num\">{}</td></tr>\n",
+                    class(status),
+                    symbol(status),
+                    Esc(status),
+                    jobs_cell(counts, 0),
+                    if failed > 0 { failed.to_string() } else { String::new() },
+                );
+            }
+            out.push_str("</table>\n");
+        }
+        let counts: Vec<String> = QUIET
+            .iter()
+            .map(|(status, word)| (p.stacks.iter().filter(|s| s.effective_status() == *status).count(), word))
+            .filter(|(n, _)| *n > 0)
+            .map(|(n, word)| format!("{n} {word}"))
+            .collect();
+        if !counts.is_empty() {
+            let _ = write!(out, "<p class=\"sub\">{}</p>\n", counts.join(" · "));
+        }
+    }
+
+    // ---- superseded pipelines; the commit links to the page with their details
+    if pipes.len() > 1 {
+        out.push_str(
+            "<h2>Earlier pipelines</h2>\n<table class=\"fit\">\n<tr><th>Pipeline</th><th>Status</th>\
+             <th>Commit</th><th>Changed (UTC)</th><th>Failed jobs</th></tr>\n",
+        );
+        for old in pipes.iter().skip(1).take(MAX_PER_PAGE) {
+            let _ = write!(
+                out,
+                "<tr><td><a href=\"{}\">{}</a></td><td class=\"{}\">{} {}</td><td>",
+                Esc(&links.pipeline(old.id)),
+                old.id,
+                class(&old.status),
+                symbol(&old.status),
+                Esc(&old.status),
+            );
+            let shown = short(old.head.as_deref().unwrap_or(&old.sha));
+            if is_sha(&old.sha) {
+                let _ = write!(
+                    out,
+                    "<a href=\"/{}/commit/{}\"><code>{}</code></a>",
+                    Href(&cfg.github_repo),
+                    Esc(&old.sha),
+                    Esc(&shown)
+                );
+            } else {
+                let _ = write!(out, "<code>{}</code>", Esc(&shown));
+            }
+            let failed = old.failed_count();
+            let _ = write!(
+                out,
+                "</td><td>{}</td><td class=\"num\">{}</td></tr>\n",
+                when_short(old.updated),
+                if failed > 0 { failed.to_string() } else { String::new() },
+            );
+        }
+        out.push_str("</table>\n");
+        if pipes.len() - 1 > MAX_PER_PAGE {
+            let _ = write!(
+                out,
+                "<p class=\"sub\">{} older pipelines are not shown.</p>\n",
+                pipes.len() - 1 - MAX_PER_PAGE
+            );
+        }
+    }
+}
+
+fn is_done(status: &str) -> bool {
+    matches!(status, "success" | "failed" | "canceled" | "skipped")
+}
+
+const SECTIONS: [&str; 3] = ["Running", "Finished in the last 24 hours", "Older"];
+const ANCHORS: [&str; 3] = ["running", "recent", "older"];
+
+/// The latest pipeline of every ref, newest first, split into `SECTIONS`.
+fn latest(st: &State, now: i64) -> [Vec<&Pipeline>; 3] {
+    let mut out: [Vec<&Pipeline>; 3] = Default::default();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for p in st.pipelines.values().rev() {
+        if !seen.insert(&p.ref_) {
+            continue;
+        }
+        let section = match (is_done(&p.status), p.updated >= now - 86400) {
+            (false, _) => 0,
+            (true, true) => 1,
+            (true, false) => 2,
+        };
+        out[section].push(p);
+    }
+    out
+}
+
+fn index(st: &State, cfg: &Config, now: i64) -> String {
+    let links = Links { cfg };
+    let host = cfg.gitlab_url.split("://").last().unwrap_or(&cfg.gitlab_url);
+    let days = cfg.retention / 86400;
+    let mut out = String::with_capacity(64 << 10);
+    page_start(&mut out, &format!("GitLab CI status: {}", cfg.github_repo), Some("/index.txt"), None);
+    let _ = write!(
+        out,
+        "<h1>GitLab CI status: {repo}</h1>\n\
+         <p>Latest pipeline of every branch that ran on <a href=\"{url}/{project}/-/pipelines\">{host}</a> \
+         in the last {days} days. To see the failed jobs of a pull request, replace \
+         <code>github.com</code> in its URL with this site's name.</p>\n",
+        repo = Esc(&cfg.github_repo),
+        url = Esc(&cfg.gitlab_url),
+        project = Esc(&cfg.project),
+        host = Esc(host),
+    );
+    sync_frame(&mut out);
+    let sections = latest(st, now);
+    let mut jump = String::new();
+    for (i, rows) in sections.iter().enumerate().filter(|(_, rows)| !rows.is_empty()) {
+        let _ = write!(
+            jump,
+            "{}<a href=\"#{}\">{} ({})</a>",
+            if jump.is_empty() { "" } else { " · " },
+            ANCHORS[i],
+            SECTIONS[i],
+            rows.len()
+        );
+    }
+    if !jump.is_empty() {
+        let _ = write!(out, "<p>{jump}</p>\n");
+    }
+    for (section, rows) in sections.iter().enumerate() {
+        if rows.is_empty() {
+            continue;
+        }
+        // Every column but Branch has a fixed width, so columns line up across
+        // the tables even though only the first one has a progress bar. Cells
+        // are short enough that a row never needs a second line.
+        let running = section == 0;
+        let _ = write!(
+            out,
+            "<h2 id=\"{}\">{} ({})</h2>\n<table>\n\
+             <colgroup><col class=\"status\"><col class=\"pr\"><col>{}<col class=\"jobs\"><col class=\"count\">\
+             <col class=\"stacks\"><col class=\"time\"><col class=\"id\"></colgroup>\n\
+             <tr><th>Status</th><th>PR</th><th>Branch</th>{}<th>Jobs</th><th>Failed jobs</th>\
+             <th>Failed stacks</th><th>Changed (UTC)</th><th>Pipeline</th></tr>\n",
+            ANCHORS[section],
+            SECTIONS[section],
+            rows.len(),
+            if running { "<col class=\"progress\">" } else { "" },
+            if running { "<th>Progress</th>" } else { "" },
+        );
+        for p in rows {
+            let failed = p.failed_count();
+            let stacks = failed_stacks(p);
+            let failing = failed > 0 || !stacks.is_empty();
+            let progress = if running {
+                progress_cell(p.jobs_progress(), failing, p.unstarted())
+            } else {
+                String::new()
+            };
+            let jobs = jobs_cell(p.jobs_progress(), p.unstarted());
+            if running && p.status == "running" {
+                // Every row here is running; what differs is whether something
+                // has failed already.
+                let _ = write!(
+                    out,
+                    "<tr><td class=\"{}\" title=\"running, {}\">{}",
+                    if failing { "failed" } else { "running" },
+                    if failing { "with failed jobs" } else { "no failures so far" },
+                    if failing { "✗ failing" } else { "● passing" },
+                );
+            } else {
+                let _ = write!(
+                    out,
+                    "<tr><td class=\"{}\">{} {}",
+                    class(&p.status),
+                    symbol(&p.status),
+                    Esc(&p.status)
+                );
+            }
+            out.push_str("</td><td class=\"num\">");
+            let url = ref_url(cfg, &p.ref_);
+            match (&url, pr_ref(&p.ref_)) {
+                // Number and branch both lead to the details page: the branch is
+                // what people look for, and the larger thing to hit.
+                (Some(url), Some((n, _))) => {
+                    let _ = write!(
+                        out,
+                        "<a href=\"{url}\">#{n}</a></td><td title=\"{branch}\">\
+                         <a href=\"{url}\"><code>{branch}</code></a>",
+                        url = Href(url),
+                        branch = Esc(branch_name(st, &p.ref_))
+                    );
+                }
+                (Some(url), None) => {
+                    let _ = write!(
+                        out,
+                        "</td><td title=\"{branch}\"><a href=\"{}\"><code>{branch}</code></a>",
+                        Href(url),
+                        branch = Esc(&p.ref_)
+                    );
+                }
+                (None, _) => {
+                    let _ = write!(out, "</td><td title=\"{branch}\"><code>{branch}</code>", branch = Esc(&p.ref_));
+                }
+            }
+            let mut count = if failed > 0 { failed.to_string() } else { String::new() };
+            if !p.loading().is_empty() {
+                count.push_str(if failed > 0 { " (loading)" } else { "loading" });
+            }
+            let _ = write!(
+                out,
+                "</td>{progress}{jobs}<td class=\"num\">{}</td><td title=\"{}\">{}</td>\
+                 <td>{}</td><td><a href=\"{}\">{}</a></td></tr>\n",
+                count,
+                Esc(&stacks.join(", ")),
+                Esc(&clip_list(&stacks, 22)),
+                when_short(p.updated),
+                Esc(&links.pipeline(p.id)),
+                p.id,
+            );
+        }
+        out.push_str("</table>\n");
+    }
+    if st.pipelines.is_empty() {
+        out.push_str("<p>No pipelines loaded yet.</p>\n");
+    }
+    page_end(&mut out);
+    out
+}
+
+fn ref_page(st: &State, cfg: &Config, ref_: &str, pipes: &[&Pipeline]) -> String {
+    let links = Links { cfg };
+    let text = ref_url(cfg, ref_).map(|url| format!("{url}.txt"));
+    let mut out = String::with_capacity(16 << 10);
+    // The tab title leads with the state of the newest pipeline.
+    let status = pipes.first().map(|p| p.status.as_str());
+    let lead = status.map_or(String::new(), |s| format!("{} {s} ", symbol(s)));
+    // Normally one branch; the mirror names them pr<number>_<branch>.
+    let mut branches: Vec<String> = Vec::new();
+    for p in pipes {
+        let branch = format!("<code>{}</code>", Esc(branch_name(st, &p.ref_)));
+        if !branches.contains(&branch) {
+            branches.push(branch);
+        }
+    }
+    match pr_ref(ref_) {
+        Some((n, _)) => {
+            page_start(
+                &mut out,
+                &format!("{lead}#{n} · {} GitLab CI", cfg.github_repo),
+                text.as_deref(),
+                status,
+            );
+            let _ = write!(
+                out,
+                "<p><a href=\"/\">All pipelines</a></p>\n<h1>{} <a href=\"{}\">#{n}</a></h1>\n",
+                Esc(&cfg.github_repo),
+                Esc(&links.github(&format!("pull/{n}"))),
+            );
+        }
+        None => {
+            page_start(
+                &mut out,
+                &format!("{lead}{ref_} · {} GitLab CI", cfg.github_repo),
+                text.as_deref(),
+                status,
+            );
+            let _ = write!(
+                out,
+                "<p><a href=\"/\">All pipelines</a></p>\n<h1>{} <code>{}</code></h1>\n",
+                Esc(&cfg.github_repo),
+                Esc(ref_),
+            );
+        }
+    }
+    detail(&mut out, cfg, &[("Branch", branches.join(", "))], pipes);
+    sync_frame(&mut out);
+    page_end(&mut out);
+    out
+}
+
+fn commit_page(st: &State, cfg: &Config, sha: &str, pipes: &[&Pipeline]) -> String {
+    let links = Links { cfg };
+    let mut out = String::with_capacity(16 << 10);
+    let text = format!("/{}/commit/{sha}.txt", cfg.github_repo);
+    let status = pipes.first().map(|p| p.status.as_str());
+    let lead = status.map_or(String::new(), |s| format!("{} {s} ", symbol(s)));
+    page_start(
+        &mut out,
+        &format!("{lead}{} · {} GitLab CI", &sha[..10], cfg.github_repo),
+        Some(&text),
+        status,
+    );
+    let _ = write!(
+        out,
+        "<p><a href=\"/\">All pipelines</a></p>\n<h1>{} commit <a href=\"{}\"><code>{}</code></a></h1>\n",
+        Esc(&cfg.github_repo),
+        Esc(&links.github(&format!("commit/{sha}"))),
+        Esc(&sha[..10]),
+    );
+    // Where the commit belongs: links to the pull request or branch page.
+    let refs: BTreeSet<&str> = pipes.iter().map(|p| p.ref_.as_str()).collect();
+    let mut lead_rows: Vec<(&str, String)> = Vec::new();
+    for ref_ in refs {
+        let Some(url) = ref_url(cfg, ref_) else { continue };
+        match pr_ref(ref_) {
+            Some((n, _)) => lead_rows.push((
+                "Pull request",
+                format!("<a href=\"{}\">#{n}</a> <code>{}</code>", Href(&url), Esc(branch_name(st, ref_))),
+            )),
+            None => lead_rows.push(("Branch", format!("<a href=\"{}\"><code>{}</code></a>", Href(&url), Esc(ref_)))),
+        }
+    }
+    detail(&mut out, cfg, &lead_rows, pipes);
+    sync_frame(&mut out);
+    page_end(&mut out);
+    out
+}
+
+fn not_found(cfg: &Config) -> String {
+    let mut out = String::new();
+    page_start(&mut out, "No pipeline found", None, None);
+    let _ = write!(
+        out,
+        "<h1>No pipeline found</h1>\n\
+         <p>There is no GitLab CI pipeline for this URL from the last {} days. Pipelines only exist \
+         for pull requests and branches of {} that were mirrored to GitLab, and commit pages need \
+         the full 40-character hash.</p>\n<p><a href=\"/\">All pipelines</a></p>\n",
+        cfg.retention / 86400,
+        Esc(&cfg.github_repo),
+    );
+    sync_frame(&mut out);
+    page_end(&mut out);
+    out
+}
+
+// ---- Plain-text twins: the same facts with as few characters as possible.
+// Jobs are referred to by id (one URL template per page instead of two URLs per
+// job), 32-character spec hashes are cut to 7, and only what failed is listed.
+
+/// `hdf5@1.14 /5ksylb6wgffwacf4sutwv6loaib2kt72 E4S` -> `hdf5@1.14 /5ksylb6 E4S`
+fn short_name(name: &str) -> String {
+    let words: Vec<&str> = name
+        .split(' ')
+        .map(|w| match w.strip_prefix('/') {
+            Some(hash) if hash.len() == 32 && hash.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()) => {
+                &w[..8]
+            }
+            _ => w,
+        })
+        .collect();
+    words.join(" ")
+}
+
+/// What to call a mirrored branch: GitHub's `owner:branch` once it is known
+/// (so people can search for their name), the bare branch until then.
+fn branch_name<'a>(st: &'a State, ref_: &'a str) -> &'a str {
+    st.label(ref_).unwrap_or_else(|| pr_ref(ref_).map_or(ref_, |(_, branch)| branch))
+}
+
+/// 5642 -> `5,642`
+fn thousands(n: u32) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Progress as a table cell: a bar of fixed width with the percentage beside
+/// it, so a column of them compares at a glance; the exact counts are in the
+/// tooltip. `bad` turns the bar red. `unstarted` stacks make the total a lower
+/// bound, and a share of it meaningless, so then it only says so.
+fn progress_cell(progress: Option<(u32, u32)>, bad: bool, unstarted: usize) -> String {
+    match progress {
+        None => "<td></td>".to_string(),
+        Some(_) if unstarted > 0 => {
+            format!("<td class=\"other\" title=\"{unstarted} stacks have not started yet\">starting</td>")
+        }
+        Some((done, total)) => format!(
+            "<td title=\"{} of {} jobs done\"><span class=\"bar{}\"><span style=\"width:{pct}%\"></span></span>\
+             <span class=\"pct\">{pct}%</span></td>",
+            thousands(done),
+            thousands(total),
+            if bad { " bad" } else { "" },
+            pct = done as u64 * 100 / total.max(1) as u64,
+        ),
+    }
+}
+
+/// The size of a pipeline in jobs, as a table cell.
+fn jobs_cell(progress: Option<(u32, u32)>, unstarted: usize) -> String {
+    match progress {
+        None => "<td class=\"num\"></td>".to_string(),
+        // A lower bound is marked in front, so the digits stay right-aligned.
+        Some((_, total)) => format!(
+            "<td class=\"num\">{}{}</td>",
+            if unstarted > 0 { "≥ " } else { "" },
+            thousands(total)
+        ),
+    }
+}
+
+fn failed_stacks(p: &Pipeline) -> Vec<&str> {
+    p.stacks.iter().filter(|s| s.effective_status() == "failed").map(|s| s.name.as_str()).collect()
+}
+
+fn plural(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// Returns whether any job was listed.
+fn pipeline_text(out: &mut String, p: &Pipeline) -> bool {
+    let short = |sha: &str| sha.get(..10).unwrap_or(sha).to_string();
+    let _ = write!(out, "pipeline {} {}", p.id, p.status);
+    if let (true, Some((done, total))) = (!is_done(&p.status), p.jobs_progress()) {
+        let more = if p.unstarted() > 0 { "+" } else { "" };
+        let _ = write!(out, " ({done}/{total}{more} jobs done)");
+    }
+    out.push_str(", commit ");
+    match &p.head {
+        Some(head) => {
+            let _ = write!(out, "{} (CI merge commit {})", short(head), short(&p.sha));
+        }
+        None => out.push_str(&short(&p.sha)),
+    }
+    let _ = write!(out, ", created {}, last change {}", when(p.created), when(p.updated));
+    if matches!(p.status.as_str(), "success" | "failed" | "canceled") {
+        let _ = write!(out, ", took {}", took((p.updated - p.created).max(0)));
+    }
+    out.push('\n');
+    if p.bridges_dirty && p.stacks.is_empty() {
+        out.push_str("details not loaded yet\n");
+        return false;
+    }
+
+    let mut groups: Vec<(&str, &[Job], bool)> = vec![("parent pipeline", &p.failed, p.truncated)];
+    for s in &p.stacks {
+        if let Some(c) = &s.child {
+            groups.push((&s.name, &c.failed, c.truncated));
+        }
+    }
+    let hard: usize = groups.iter().map(|g| g.1.iter().filter(|j| !j.allow_failure).count()).sum();
+    let allowed: usize = groups.iter().map(|g| g.1.len()).sum::<usize>() - hard;
+    let loading = p.loading();
+    if hard > 0 {
+        let _ = write!(out, "{}:\n", plural(hard, "failed job"));
+        for (stack, jobs, _) in &groups {
+            if jobs.iter().all(|j| j.allow_failure) {
+                continue;
+            }
+            let _ = write!(out, "{stack}:\n");
+            for j in jobs.iter().filter(|j| !j.allow_failure) {
+                let _ = write!(out, "  {} {}", j.id, short_name(&j.name));
+                if !j.reason.is_empty() && j.reason != "script_failure" {
+                    let _ = write!(out, " [{}]", j.reason);
+                }
+                out.push('\n');
+            }
+        }
+    } else if loading.is_empty() {
+        out.push_str(match p.status.as_str() {
+            "running" | "pending" | "created" => "no failed jobs so far\n",
+            _ => "no failed jobs\n",
+        });
+    }
+    if allowed > 0 {
+        let _ = write!(out, "{} allowed to fail, not listed\n", plural(allowed, "more failed job"));
+    }
+    let truncated: Vec<&str> = groups.iter().filter(|g| g.2).map(|g| g.0).collect();
+    if !truncated.is_empty() {
+        let _ = write!(out, "only the first 200 failed jobs are listed for: {}\n", truncated.join(", "));
+    }
+    if !loading.is_empty() {
+        let _ = write!(out, "failed jobs not loaded yet for: {}\n", loading.join(", "));
+    }
+    if !p.stacks.is_empty() {
+        let _ = write!(out, "stacks: {}\n", stack_summary(p));
+    }
+    hard > 0
+}
+
+/// The newest pipeline in full, the superseded ones as one line each.
+fn pipelines_text(out: &mut String, cfg: &Config, pipes: &[&Pipeline]) {
+    let Some(newest) = pipes.first() else { return };
+    let listed = pipeline_text(out, newest);
+    if pipes.len() > 1 {
+        out.push_str("older pipelines:\n");
+        for p in pipes.iter().skip(1).take(10) {
+            let _ = write!(out, "  {} {}, {}", p.id, p.status, when(p.updated));
+            let failed = p.failed_count();
+            if failed > 0 {
+                let _ = write!(out, ", {}", plural(failed, "failed job"));
+            }
+            out.push('\n');
+        }
+        if pipes.len() > 11 {
+            let _ = write!(out, "  and {} more\n", pipes.len() - 11);
+        }
+    }
+    if listed {
+        let _ = write!(out, "job log: {}/{}/-/jobs/<id>/raw\n", cfg.gitlab_url, cfg.project);
+    }
+}
+
+fn ref_text(st: &State, cfg: &Config, ref_: &str, pipes: &[&Pipeline]) -> String {
+    let mut out = String::with_capacity(2 << 10);
+    match pr_ref(ref_) {
+        Some((n, _)) => {
+            let mut branches: Vec<&str> = Vec::new();
+            for p in pipes {
+                let branch = branch_name(st, &p.ref_);
+                if !branches.contains(&branch) {
+                    branches.push(branch);
+                }
+            }
+            let _ = write!(out, "{} #{n} ({}) GitLab CI\n", cfg.github_repo, branches.join(", "));
+        }
+        None => {
+            let _ = write!(out, "{} branch {ref_} GitLab CI\n", cfg.github_repo);
+        }
+    }
+    pipelines_text(&mut out, cfg, pipes);
+    out
+}
+
+fn commit_text(st: &State, cfg: &Config, sha: &str, pipes: &[&Pipeline]) -> String {
+    let mut out = String::with_capacity(2 << 10);
+    let refs: BTreeSet<String> = pipes
+        .iter()
+        .map(|p| match pr_ref(&p.ref_) {
+            Some((n, _)) => format!("#{n} ({})", branch_name(st, &p.ref_)),
+            None => format!("branch {}", p.ref_),
+        })
+        .collect();
+    let refs: Vec<String> = refs.into_iter().collect();
+    let _ = write!(out, "{} commit {sha}, {} GitLab CI\n", cfg.github_repo, refs.join(", "));
+    pipelines_text(&mut out, cfg, pipes);
+    out
+}
+
+fn index_text(st: &State, cfg: &Config, now: i64) -> String {
+    let mut out = String::with_capacity(16 << 10);
+    let _ = write!(
+        out,
+        "{repo} GitLab CI: latest pipeline of every branch, last {} days\n\
+         failed jobs of a pull request: /{repo}/pull/<number>\n",
+        cfg.retention / 86400,
+        repo = cfg.github_repo,
+    );
+    for (title, rows) in SECTIONS.iter().zip(latest(st, now)) {
+        if rows.is_empty() {
+            continue;
+        }
+        let _ = write!(out, "\n{}:\n", title.to_lowercase());
+        for p in rows {
+            match pr_ref(&p.ref_) {
+                Some((n, _)) => {
+                    let _ = write!(out, "#{n} {}: {}", branch_name(st, &p.ref_), p.status);
+                }
+                None => {
+                    let _ = write!(out, "{}: {}", p.ref_, p.status);
+                }
+            }
+            if let (true, Some((done, total))) = (!is_done(&p.status), p.jobs_progress()) {
+                let more = if p.unstarted() > 0 { "+" } else { "" };
+                let _ = write!(out, " {done}/{total}{more} jobs");
+            }
+            let failed = p.failed_count();
+            if failed > 0 {
+                let _ = write!(out, ", {}", plural(failed, "failed job"));
+            }
+            let stacks = failed_stacks(p);
+            if !stacks.is_empty() {
+                let _ = write!(out, ", failed stacks: {}", stacks.join(", "));
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// https://llmstxt.org: tells agents what is here and how to ask for it.
+fn llms_txt(cfg: &Config) -> String {
+    format!(
+        "# GitLab CI status of {repo}\n\n\
+         > Which CI jobs failed for a pull request of {repo}, mirrored from \
+         {url}/{project} (last {days} days). Small plain-text pages.\n\n\
+         Pages are plain text unless the Accept header contains text/html. \
+         Append .txt or .html to a path to force a format.\n\n\
+         - /{repo}/pull/<number>: latest pipeline of a pull request with its failed jobs, grouped by stack\n\
+         - /{repo}/commit/<40-character sha>: the same for a commit (PR head or CI merge commit)\n\
+         - /{repo}/tree/<branch>: the same for a branch such as develop\n\
+         - /: latest pipeline of every branch, one line each\n\
+         - /status.json: time of the last sync with GitLab\n\n\
+         Failed job lines start with the GitLab job id. Raw log of a job: \
+         {url}/{project}/-/jobs/<id>/raw\n",
+        repo = cfg.github_repo,
+        url = cfg.gitlab_url,
+        project = cfg.project,
+        days = cfg.retention / 86400,
+    )
+}
+
+fn sync_line(shared: &Shared) -> String {
+    let host = shared.cfg.gitlab_url.split("://").last().unwrap_or("");
+    let synced = shared.synced.load(Ordering::Relaxed);
+    let backlog = shared.backlog.load(Ordering::Relaxed);
+    let mut out = String::from(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"color-scheme\" content=\"light dark\">\n\
+         <meta http-equiv=\"refresh\" content=\"20\">\n<title>sync status</title>\n\
+         <style>\nbody { font-family: sans-serif; font-size: small; margin: 0; background: #fff; color: #656d76; }\n\
+         @media (prefers-color-scheme: dark) { body { background: #0d1117; color: #8b949e; } }\n\
+         </style>\n\
+         </head>\n<body>\n",
+    );
+    if synced == 0 {
+        let _ = write!(out, "Not synced with {} yet.", Esc(host));
+    } else {
+        let iso = time::iso(synced);
+        let _ = write!(out, "Synced with {} at {} {} UTC.", Esc(host), &iso[..10], &iso[11..19]);
+    }
+    if backlog > 0 {
+        let _ = write!(out, " Still loading details of {backlog} pipelines.");
+    }
+    out.push_str("\n</body>\n</html>\n");
+    out
+}
+
+fn status_json(shared: &Shared, pipelines: usize, children: usize) -> String {
+    let synced = shared.synced.load(Ordering::Relaxed);
+    let mut v = serde_json::json!({
+        "synced_at": if synced > 0 { Some(time::iso(synced)) } else { None },
+        "started_at": time::iso(shared.started),
+        "pipelines": pipelines,
+        "child_pipelines": children,
+        "queued_detail_requests": shared.backlog.load(Ordering::Relaxed),
+        "gitlab_requests": shared.requests.load(Ordering::Relaxed),
+        "webhooks_received": shared.hooks.load(Ordering::Relaxed),
+        "errors": shared.errors.load(Ordering::Relaxed),
+        "last_error": *shared.last_error.lock().unwrap(),
+    })
+    .to_string();
+    v.push('\n');
+    v
+}
+
+/// One rendering pass: regenerate what changed and write it out.
+pub fn pass(shared: &Shared, site: &mut Site) {
+    let cfg = &shared.cfg;
+    let now = time::now();
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut gone: Vec<String> = Vec::new();
+    let (pipelines, children);
+    {
+        let mut st = shared.state.lock().unwrap();
+        let dirty: Vec<String> = st.dirty_refs.drain().collect();
+        let st = &*st;
+        (pipelines, children) = (st.pipelines.len(), st.child_parent.len());
+        // The overview's sections depend on the time of day, so it is also
+        // refreshed when nothing changed for a while.
+        if !dirty.is_empty() || site.first_pass || now - site.index_at >= 600 {
+            site.index_at = now;
+            files.push(("index.html".into(), index(st, cfg, now)));
+            files.push(("index.txt".into(), index_text(st, cfg, now)));
+        }
+        for ref_ in dirty {
+            // All mirror branches of one PR share its page.
+            let number = pr_ref(&ref_).map(|(n, _)| n);
+            let pipes: Vec<&Pipeline> = st
+                .pipelines
+                .values()
+                .rev()
+                .filter(|p| match number {
+                    Some(n) => pr_ref(&p.ref_).map(|(m, _)| m) == Some(n),
+                    None => p.ref_ == ref_,
+                })
+                .collect();
+            let mut mine: Vec<String> = Vec::new();
+            if let (Some(url), false) = (ref_url(cfg, &ref_), pipes.is_empty()) {
+                files.push((format!("{}.html", &url[1..]), ref_page(st, cfg, &ref_, &pipes)));
+                files.push((format!("{}.txt", &url[1..]), ref_text(st, cfg, &ref_, &pipes)));
+                mine.extend(files[files.len() - 2..].iter().map(|f| f.0.clone()));
+            }
+            // One page per commit: both the PR head and the merge commit CI ran on.
+            let shas: BTreeSet<&str> = pipes
+                .iter()
+                .flat_map(|p| [Some(p.sha.as_str()), p.head.as_deref()])
+                .flatten()
+                .filter(|s| is_sha(s))
+                .collect();
+            for sha in shas {
+                let on_sha: Vec<&Pipeline> = st
+                    .pipelines
+                    .values()
+                    .rev()
+                    .filter(|p| p.sha == sha || p.head.as_deref() == Some(sha))
+                    .collect();
+                let rel = format!("{}/commit/{sha}", cfg.github_repo);
+                files.push((format!("{rel}.html"), commit_page(st, cfg, sha, &on_sha)));
+                files.push((format!("{rel}.txt"), commit_text(st, cfg, sha, &on_sha)));
+                mine.extend(files[files.len() - 2..].iter().map(|f| f.0.clone()));
+            }
+            let old = if mine.is_empty() {
+                site.by_ref.remove(&ref_)
+            } else {
+                site.by_ref.insert(ref_, mine.clone())
+            };
+            for rel in old.unwrap_or_default() {
+                // A commit page can belong to several refs; keep it while any does.
+                if !mine.contains(&rel) && !site.by_ref.values().any(|v| v.contains(&rel)) {
+                    gone.push(rel);
+                }
+            }
+        }
+    }
+    if site.first_pass {
+        files.push(("404.html".into(), not_found(cfg)));
+        let days = cfg.retention / 86400;
+        files.push(("404.txt".into(), format!("no GitLab CI pipeline for this URL in the last {days} days\n")));
+        files.push(("llms.txt".into(), llms_txt(cfg)));
+    }
+    files.push(("sync.html".into(), sync_line(shared)));
+    files.push(("status.json".into(), status_json(shared, pipelines, children)));
+    for (rel, body) in &files {
+        site.put(rel, body);
+    }
+    for rel in &gone {
+        site.del(rel);
+    }
+    if site.first_pass {
+        site.first_pass = false;
+        site.sweep(&cfg.github_repo);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escaping() {
+        assert_eq!(Esc("a<b>&\"c'").to_string(), "a&lt;b&gt;&amp;&quot;c&#39;");
+        assert_eq!(Href("/x/tree/a b+c%/d").to_string(), "/x/tree/a%20b%2Bc%25/d");
+        assert_eq!(took(59), "59s");
+        assert_eq!(took(312), "5m 12s");
+        assert_eq!(took(7300), "2h 1m");
+        assert_eq!(when(1796081207), "2026-11-30 23:26 UTC");
+        assert_eq!(
+            short_name("py-setuptools@83.0.0 /5ksylb6wgffwacf4sutwv6loaib2kt72 Build Systems"),
+            "py-setuptools@83.0.0 /5ksylb6 Build Systems"
+        );
+        assert_eq!(short_name("e4s-generate"), "e4s-generate");
+        assert_eq!(short_name("a /short b"), "a /short b");
+        assert_eq!(when_short(1796081207), "11-30 23:26");
+        assert_eq!(clip_list(&["e4s", "hep"], 40), "e4s, hep");
+        assert_eq!(clip_list(&["developer-tools-x86_64_v3-linux-gnu", "e4s-oneapi", "hep"], 40), "developer-tools-x86_64_v3-linux-gnu, +2");
+        assert_eq!(clip_list(&[], 40), "");
+    }
+
+    fn cfg() -> Config {
+        Config {
+            out_dir: "www".into(),
+            state_file: None,
+            gitlab_url: "https://gitlab.example".into(),
+            project: "grp/proj".into(),
+            token: None,
+            github_repo: "org/repo".into(),
+            github_token: None,
+            retention: 7 * 86400,
+            poll: 20,
+            refresh: 300,
+            gap: std::time::Duration::ZERO,
+            hook_secret: None,
+            hook_listen: String::new(),
+        }
+    }
+
+    fn state() -> State {
+        use crate::state::{Bridge, Info};
+        let info = |id, ref_: &str, status: &str, updated| Info {
+            id,
+            ref_: ref_.into(),
+            sha: "a".repeat(40),
+            status: status.into(),
+            source: "push".into(),
+            created: 1796081207,
+            updated,
+        };
+        let job = |id, name: &str, allow_failure, reason: &str| Job {
+            id,
+            name: name.into(),
+            stage: "stage-1".into(),
+            allow_failure,
+            reason: reason.into(),
+        };
+        let mut st = State::default();
+        st.apply_parent(info(5, "pr7_feat/x", "failed", 1796081000));
+        st.apply_parent(info(10, "pr7_feat/x", "failed", 1796081519));
+        st.apply_parent(info(11, "develop", "running", 1796081519));
+        st.apply_parent(info(12, "pr8_old", "success", 1796081519 - 2 * 86400));
+        st.apply_parent(info(13, "pr9_wip", "running", 1796081519));
+        st.apply_bridges(
+            13,
+            vec![
+                Bridge { id: 7, name: "e4s-build".into(), status: "failed".into(), downstream: Some((30, "failed".into(), 1, 2)) },
+                Bridge { id: 8, name: "hep-build".into(), status: "running".into(), downstream: Some((31, "running".into(), 1, 2)) },
+                Bridge { id: 9, name: "ml-build".into(), status: "created".into(), downstream: None },
+            ],
+        );
+        st.apply_counts(13, 0, vec![(30, 10, 10, 0), (31, 90, 20, 0)]);
+        st.pipelines.get_mut(&13).unwrap().jobs_dirty = false;
+        st.set_label(7, "alice:feat/x".into());
+        st.set_label(8, "mallory:unrelated".into());
+        st.apply_commit(10, Some("b".repeat(40)));
+        let bridge = |id, name: &str, status: &str, child| Bridge {
+            id,
+            name: name.into(),
+            status: status.into(),
+            downstream: child,
+        };
+        st.apply_bridges(
+            10,
+            vec![
+                bridge(1, "e4s-build", "failed", Some((20, "failed".to_string(), 1, 2))),
+                bridge(2, "hep-build", "success", Some((21, "success".to_string(), 1, 2))),
+                bridge(3, "ml-build", "skipped", None),
+            ],
+        );
+        st.apply_jobs(10, None, vec![], false);
+        st.apply_jobs(
+            10,
+            Some(20),
+            vec![
+                job(101, "zlib@1.3 /5ksylb6wgffwacf4sutwv6loaib2kt72 E4S", false, "script_failure"),
+                job(102, "hdf5@1.14 /abcdefghijklmnopqrstuvwxyz234567 E4S", false, "runner_system_failure"),
+                job(103, "wait-for-<jobs>", true, "job_execution_timeout"),
+            ],
+            false,
+        );
+        st.apply_counts(10, 0, vec![(20, 40, 40, 3), (21, 2, 2, 0)]);
+        for id in [5, 10, 11, 12] {
+            let p = st.pipelines.get_mut(&id).unwrap();
+            (p.commit_dirty, p.bridges_dirty, p.jobs_dirty) = (false, false, false);
+        }
+        for c in st.pipelines.get_mut(&10).unwrap().stacks.iter_mut().filter_map(|s| s.child.as_mut()) {
+            c.jobs_dirty = false;
+        }
+        st
+    }
+
+    #[test]
+    fn text_pages() {
+        let (cfg, st) = (cfg(), state());
+        let pipes: Vec<&Pipeline> = st.pipelines.values().rev().filter(|p| p.ref_ == "pr7_feat/x").collect();
+        assert_eq!(
+            ref_text(&st, &cfg, "pr7_feat/x", &pipes),
+            "org/repo #7 (alice:feat/x) GitLab CI\n\
+             pipeline 10 failed, commit bbbbbbbbbb (CI merge commit aaaaaaaaaa), \
+             created 2026-11-30 23:26 UTC, last change 2026-11-30 23:31 UTC, took 5m 12s\n\
+             2 failed jobs:\n\
+             e4s:\n\
+             \x20 102 hdf5@1.14 /abcdefg E4S [runner_system_failure]\n\
+             \x20 101 zlib@1.3 /5ksylb6 E4S\n\
+             1 more failed job allowed to fail, not listed\n\
+             stacks: 1 failed (e4s), 1 success, 1 skipped\n\
+             older pipelines:\n\
+             \x20 5 failed, 2026-11-30 23:23 UTC\n\
+             job log: https://gitlab.example/grp/proj/-/jobs/<id>/raw\n"
+        );
+        assert_eq!(
+            index_text(&st, &cfg, 1796081600),
+            "org/repo GitLab CI: latest pipeline of every branch, last 7 days\n\
+             failed jobs of a pull request: /org/repo/pull/<number>\n\
+             \nrunning:\n#9 wip: running 30/100+ jobs, failed stacks: e4s\ndevelop: running\n\
+             \nfinished in the last 24 hours:\n#7 alice:feat/x: failed, 2 failed jobs, failed stacks: e4s\n\
+             \nolder:\n#8 old: success\n"
+        );
+    }
+
+    #[test]
+    fn html_pages() {
+        let (cfg, st) = (cfg(), state());
+        let html = index(&st, &cfg, 1796081600);
+        for ((title, anchor), n) in SECTIONS.iter().zip(ANCHORS).zip([2, 1, 1]) {
+            assert!(html.contains(&format!("<h2 id=\"{anchor}\">{title} ({n})</h2>")), "{title}");
+            assert!(html.contains(&format!("<a href=\"#{anchor}\">{title} ({n})</a>")), "{title}");
+        }
+        assert!(html.contains(
+            "<tr><td class=\"failed\">✗ failed</td>\
+             <td class=\"num\"><a href=\"/org/repo/pull/7\">#7</a></td>\
+             <td title=\"alice:feat/x\"><a href=\"/org/repo/pull/7\"><code>alice:feat/x</code></a></td>\
+             <td class=\"num\">42</td><td class=\"num\">2</td><td title=\"e4s\">e4s</td><td>11-30 23:31</td>"
+        ));
+        assert!(html.contains(
+            "<td class=\"running\" title=\"running, no failures so far\">● passing</td><td class=\"num\"></td>\
+             <td title=\"develop\"><a href=\"/org/repo/tree/develop\"><code>develop</code></a></td>\
+             <td></td><td class=\"num\"></td>"
+        ));
+        // Every table has the same columns, so widths line up across sections.
+        let headers: Vec<&str> = html.lines().filter(|l| l.starts_with("<tr><th>")).collect();
+        assert_eq!(headers.len(), 3);
+        assert!(headers[0].starts_with("<tr><th>Status</th><th>PR</th><th>Branch</th><th>Progress</th><th>Jobs</th>"));
+        assert!(headers[1] == headers[2] && headers[0].replace("<th>Progress</th>", "") == headers[1]);
+        // Running: failing or passing so far, and done/total jobs for progress and size.
+        assert!(html.contains("<td class=\"failed\" title=\"running, with failed jobs\">✗ failing</td>"));
+        assert!(
+            html.contains(
+                "<td class=\"other\" title=\"1 stacks have not started yet\">starting</td><td class=\"num\">≥ 100</td>"
+            ),
+            "total still growing"
+        );
+        assert_eq!(
+            progress_cell(Some((1020, 5642)), true, 0),
+            "<td title=\"1,020 of 5,642 jobs done\"><span class=\"bar bad\"><span style=\"width:18%\"></span></span>\
+             <span class=\"pct\">18%</span></td>"
+        );
+        assert_eq!(jobs_cell(Some((1020, 5642)), 0), "<td class=\"num\">5,642</td>");
+        assert_eq!(progress_cell(None, false, 0), "<td></td>");
+        assert_eq!((thousands(7), thousands(1000), thousands(1234567)), ("7".into(), "1,000".into(), "1,234,567".into()));
+        let wip: Vec<&Pipeline> = st.pipelines.values().filter(|p| p.ref_ == "pr9_wip").collect();
+        let page = ref_page(&st, &cfg, "pr9_wip", &wip);
+        assert!(page.contains(
+            "<tr><th scope=\"row\">Jobs</th><td>30 of 100 done so far, 1 of 3 stacks have not started</td></tr>"
+        ));
+        assert!(page.contains("<p class=\"sub\">1 not started yet</p>"));
+        assert!(page.contains(
+            "<td class=\"running\">● running</td><td title=\"20 of 90 jobs done\"><span class=\"bar\">\
+             <span style=\"width:22%\"></span></span><span class=\"pct\">22%</span></td><td class=\"num\">90</td>"
+        ));
+        assert_eq!(html.matches("<colgroup>").count(), 3);
+        let pipes: Vec<&Pipeline> = st.pipelines.values().rev().filter(|p| p.ref_ == "pr7_feat/x").collect();
+        let page = ref_page(&st, &cfg, "pr7_feat/x", &pipes);
+        assert!(page.contains("<tr><th scope=\"row\">Branch</th><td><code>alice:feat/x</code></td></tr>"));
+        assert!(page.contains("<tr><th scope=\"row\">Status</th><td class=\"failed\">✗ failed</td></tr>"));
+        assert!(page.contains(
+            "<tr><th scope=\"row\">Failed jobs</th><td><span class=\"failed\">2</span>, and 1 allowed to fail</td></tr>"
+        ));
+        assert!(page.contains("(took 5m 12s)</td></tr>"));
+        assert!(page.contains("<tr><th scope=\"row\">Jobs</th><td>42</td></tr>"), "size of a finished pipeline");
+        // Only the failed stack gets a row; the others are counted.
+        assert!(page.contains(
+            "<tr><td><a href=\"https://gitlab.example/grp/proj/-/pipelines/20\">e4s</a></td>\
+             <td class=\"failed\">✗ failed</td><td></td><td class=\"num\">40</td><td class=\"num\">2</td></tr>"
+        ));
+        assert!(page.contains("<p class=\"sub\">1 passed · 1 skipped</p>") && !page.contains(">hep<"));
+        // The superseded pipeline is a row linking to its commit page.
+        assert!(page.contains(&format!(
+            "<tr><td><a href=\"https://gitlab.example/grp/proj/-/pipelines/5\">5</a></td>\
+             <td class=\"failed\">✗ failed</td><td><a href=\"/org/repo/commit/{}\"><code>aaaaaaaaaa</code></a></td>\
+             <td>11-30 23:23</td><td class=\"num\"></td></tr>",
+            "a".repeat(40)
+        )));
+        assert!(page.trim_end().ends_with("<iframe src=\"/sync.html\" title=\"sync status\"></iframe>\n</body>\n</html>"));
+        assert!(page.contains("<link rel=\"alternate\" type=\"text/plain\" href=\"/org/repo/pull/7.txt\">"));
+        assert!(page.contains("wait-for-&lt;jobs&gt;"), "job names are escaped");
+        assert!(page.contains("<title>✗ failed #7 · org/repo GitLab CI</title>"));
+        assert!(page.contains("fill='%23cf222e'"), "tab icon shows the status");
+        assert!(page.contains("title=\"zlib@1.3 /5ksylb6wgffwacf4sutwv6loaib2kt72 E4S\""), "full name on hover");
+        let commit = commit_page(&st, &cfg, &"b".repeat(40), &pipes[..1]);
+        assert!(commit.contains(
+            "<tr><th scope=\"row\">Pull request</th><td><a href=\"/org/repo/pull/7\">#7</a> <code>alice:feat/x</code></td></tr>"
+        ));
+    }
+}
