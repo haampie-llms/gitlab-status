@@ -26,14 +26,21 @@ pub struct Running {
     pub started: i64,
 }
 
-/// The jobs of a pipeline that wait for a runner with one set of tags.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+/// The jobs of a pipeline that need a runner with one set of tags: those that
+/// wait for one, and how long those that are running waited.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Waiting {
     /// The tags a runner needs to have, sorted, with a space in between.
     pub tags: String,
+    /// The jobs that wait for a runner; none if there are only running ones.
     pub jobs: u32,
     /// When the first of them was queued (0 if unknown).
     pub since: i64,
+    /// For how many seconds each of the running jobs waited for its runner,
+    /// shortest first. The jobs still waiting say little about how long a job
+    /// waits, as the ones that got a runner quickly are no longer among them.
+    #[serde(default)]
+    pub started: Vec<u32>,
 }
 
 /// Snapshot of a pipeline's running and pending jobs as of `Pipeline::active_at`.
@@ -50,8 +57,9 @@ pub struct Active {
     /// Count of pending jobs and the earliest queued timestamp (0 if unknown).
     pub pending: u32,
     pub pending_since: i64,
-    /// The pending jobs GitLab listed, by the tags they need, in the order of
-    /// the tags. Those are not all of `pending` if the list is cut off.
+    /// The pending and running jobs GitLab listed, by the tags they need, in
+    /// the order of the tags. Those are not all of `pending` if the list is
+    /// cut off.
     #[serde(default)]
     pub waiting: Vec<Waiting>,
 }
@@ -1156,7 +1164,7 @@ mod tests {
             partial: false,
             pending: 2,
             pending_since: 140,
-            waiting: vec![Waiting { tags: "medium x86_64".into(), jobs: 2, since: 140 }],
+            waiting: vec![Waiting { tags: "medium x86_64".into(), jobs: 2, since: 140, started: vec![10] }],
         };
         s.dirty_refs.clear();
         s.apply_active(10, 200, Active::default(), vec![(11, busy.clone()), (99, busy.clone())]);

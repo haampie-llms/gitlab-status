@@ -564,31 +564,52 @@ fn longest_running_all(st: &State, max: usize) -> Vec<(&Pipeline, &str, &Running
     jobs
 }
 
+/// The jobs that wait for a runner with one set of tags, in all running pipelines.
+struct Queue<'a> {
+    tags: &'a str,
+    jobs: u32,
+    /// How long the job that has waited longest has been waiting (0 if unknown).
+    longest: i64,
+    /// How long the running jobs with these tags waited: median and number.
+    usual: Option<(i64, usize)>,
+}
+
 /// The jobs that wait for a runner in all running pipelines (superseded ones
-/// too, as in `busy_total`), by the tags they need a runner to have: the tags,
-/// the jobs, and how long the one that has waited longest has been waiting,
-/// the longest wait first. That is no place in a queue: GitLab does not hand
-/// jobs out in the order they came in. Each pipeline is read at its own time,
-/// as in `longest_running_all`.
+/// too, as in `busy_total`), by the tags they need a runner to have, the
+/// longest wait first. That wait is no place in a queue: GitLab does not hand
+/// jobs out in the order they came in. Nor does it say how long a job waits,
+/// as the jobs that got a runner quickly are not among the waiting ones; that
+/// is what the running jobs are for, the ones that got theirs in the last hour.
+/// Each pipeline is read at its own time, as in `longest_running_all`.
 /// Also returns how many waiting jobs are not among them, as GitLab lists at
 /// most 100 of a stack.
-fn waiting_all(st: &State) -> (Vec<(&str, u32, i64)>, u32) {
-    let mut by_tags: BTreeMap<&str, (u32, i64)> = BTreeMap::new();
+fn waiting_all(st: &State) -> (Vec<Queue<'_>>, u32) {
+    let mut by_tags: BTreeMap<&str, (u32, i64, Vec<u32>)> = BTreeMap::new();
     let mut unknown = 0;
     for p in st.pipelines.values().filter(|p| !is_done(&p.status) && p.active_at > 0) {
         for (_, active) in p.active() {
             for w in &active.waiting {
-                let (jobs, wait) = by_tags.entry(&w.tags).or_default();
+                let (jobs, longest, started) = by_tags.entry(&w.tags).or_default();
                 *jobs += w.jobs;
-                if w.since > 0 {
-                    *wait = (*wait).max(p.active_at - w.since);
+                if w.jobs > 0 && w.since > 0 {
+                    *longest = (*longest).max(p.active_at - w.since);
                 }
+                started.extend(&w.started);
             }
             unknown += active.pending.saturating_sub(active.waiting.iter().map(|w| w.jobs).sum());
         }
     }
-    let mut rows: Vec<(&str, u32, i64)> = by_tags.into_iter().map(|(tags, (jobs, wait))| (tags, jobs, wait)).collect();
-    rows.sort_by_key(|(tags, jobs, wait)| (std::cmp::Reverse(*wait), std::cmp::Reverse(*jobs), *tags));
+    let mut rows: Vec<Queue> = by_tags
+        .into_iter()
+        .filter(|(_, (jobs, ..))| *jobs > 0)
+        .map(|(tags, (jobs, longest, mut started))| {
+            started.sort_unstable();
+            let middle = (started.len().saturating_sub(1) / 2, started.len() / 2);
+            let usual = started.get(middle.1).map(|high| ((started[middle.0] as i64 + *high as i64) / 2, started.len()));
+            Queue { tags, jobs, longest, usual }
+        })
+        .collect();
+    rows.sort_by_key(|q| (std::cmp::Reverse(q.longest), std::cmp::Reverse(q.jobs), q.tags));
     (rows, unknown)
 }
 
@@ -604,8 +625,9 @@ fn running_cells(links: &Links, stack: &str, job: &Running) -> String {
 }
 
 /// The header of the column that `running_for` adds after the running time.
-const USUALLY: &str = "<th title=\"How long the job usually takes: the median of the earlier runs of its package \
-                       in the stack. A rough estimate: those were not all the same build as this one.\">Usually</th>";
+const USUALLY: &str = "<th><abbr title=\"How long the job usually takes: the median of the earlier runs of its \
+                       package in the stack. A rough estimate: those were not all the same build as this one.\">\
+                       Usually</abbr></th>";
 
 /// The cells that say how long a job had been running at `at`, and how long
 /// it usually takes: the median of the earlier runs of its package in its
@@ -1149,21 +1171,38 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
             out.push_str("</table>\n");
         }
         if running && !waiting.is_empty() {
-            // As wide as the tables above, and its two numbers as their two times.
+            // As wide as the tables above, with its first three columns as wide
+            // as theirs. As there, the time of the past is next to the current
+            // one, dimmed, under a header that says what it is.
             let _ = write!(
                 out,
                 "<h3 id=\"{WAITING_ANCHOR}\">{WAITING}</h3>\n<table>\n\
-                 <colgroup><col class=\"status\"><col class=\"time\"><col></colgroup>\n\
-                 <tr><th title=\"How long the job that has waited longest has been waiting\">Waiting for</th><th>Jobs</th>\
+                 <colgroup><col class=\"status\"><col class=\"time\"><col class=\"pr\"><col></colgroup>\n\
+                 <tr><th title=\"How long the job that has waited longest has been waiting\">Waiting for</th>\
+                 <th><abbr title=\"How long a job with these tags usually waits for a runner: the median of the \
+                 running jobs that got theirs in the last hour. The jobs that are still waiting do not say, as \
+                 those that got a runner quickly are not among them.\">Usually</abbr></th><th>Jobs</th>\
                  <th title=\"The tags a runner needs to have to pick the jobs up\">Runner tags</th></tr>\n"
             );
-            for (tags, jobs, wait) in &waiting {
-                let tags = match tags {
-                    &"" => "<span class=\"other\">none</span>".to_string(),
+            for q in &waiting {
+                let tags = match q.tags {
+                    "" => "<span class=\"other\">none</span>".to_string(),
                     tags => format!("<code>{}</code>", Esc(tags)),
                 };
-                let wait = if *wait > 0 { took(*wait) } else { String::new() };
-                let _ = write!(out, "<tr><td class=\"num\">{wait}</td><td class=\"num\">{jobs}</td><td>{tags}</td></tr>\n");
+                let longest = if q.longest > 0 { took(q.longest) } else { String::new() };
+                let usual = match q.usual {
+                    Some((median, jobs)) => format!(
+                        "<td class=\"num other\" title=\"Median of {} that got a runner in the last hour\">{}</td>",
+                        plural(jobs, "running job"),
+                        took(median)
+                    ),
+                    None => "<td class=\"num\"></td>".into(),
+                };
+                let _ = write!(
+                    out,
+                    "<tr><td class=\"num\">{longest}</td>{usual}<td class=\"num\">{}</td><td>{tags}</td></tr>\n",
+                    q.jobs
+                );
             }
             out.push_str("</table>\n");
             if unknown > 0 {
@@ -1606,12 +1645,15 @@ fn index_text(st: &State, cfg: &Config, now: i64) -> String {
         if !waiting.is_empty() {
             let _ = write!(out, "\n{}, by the tags of the runner they need:\n", WAITING.to_lowercase());
         }
-        for (tags, jobs, wait) in &waiting {
-            let _ = write!(out, "{}", plural(*jobs as usize, "job"));
-            if *wait > 0 {
-                let _ = write!(out, ", longest for {}", took(*wait));
+        for q in &waiting {
+            let _ = write!(out, "{}", plural(q.jobs as usize, "job"));
+            if q.longest > 0 {
+                let _ = write!(out, ", longest for {}", took(q.longest));
             }
-            let _ = write!(out, ": {}\n", if tags.is_empty() { "no tags" } else { tags });
+            if let Some((median, _)) = q.usual {
+                let _ = write!(out, " (usually {})", took(median));
+            }
+            let _ = write!(out, ": {}\n", if q.tags.is_empty() { "no tags" } else { q.tags });
         }
         if !waiting.is_empty() && unknown > 0 {
             let _ = write!(out, "{}: tags not known\n", plural(unknown as usize, "more job"));
@@ -1633,7 +1675,9 @@ fn llms_txt(cfg: &Config) -> String {
          - /{repo}/commit/<40-character sha>: the same for a commit (PR head or CI merge commit)\n\
          - /{repo}/tree/<branch>: the same for a branch such as develop\n\
          - /: latest pipeline of every branch, one line each, the longest-running jobs of all running \
-         pipelines, and the jobs waiting for a runner by the tags that runner needs to have\n\
+         pipelines, and the jobs waiting for a runner by the tags that runner needs to have, with the \
+         longest any of them has been waiting and, as \"usually\", the median wait of the running jobs with \
+         those tags that got their runner in the last hour\n\
          - /sync.txt: time of the last sync with GitLab, one line (/status.json has more)\n\n\
          Failed job lines start with the GitLab job id. \"also fails in\" names other branches and pull \
          requests whose latest pipeline fails the same job, so the pull request probably did not break it. \
@@ -1975,8 +2019,9 @@ mod tests {
                     pending: 7,
                     pending_since: at - 1563,
                     waiting: vec![
-                        Waiting { tags: "aarch64 medium spack".into(), jobs: 2, since: at - 300 },
-                        Waiting { tags: "medium spack x86_64_v3".into(), jobs: 4, since: at - 1563 },
+                        Waiting { tags: "aarch64 medium spack".into(), jobs: 2, since: at - 300, started: vec![] },
+                        Waiting { tags: "huge spack".into(), jobs: 0, since: 0, started: vec![5] },
+                        Waiting { tags: "medium spack x86_64_v3".into(), jobs: 4, since: at - 1563, started: vec![20, 40, 600, 900] },
                     ],
                 },
             )],
@@ -2057,9 +2102,9 @@ mod tests {
         ));
         // Longest-running first, with the start time on hover. No earlier run is known, so no usual time.
         assert!(page.contains(
-            "<tr><th>Stack</th><th>Job</th><th>Running for</th><th title=\"How long the job usually takes: \
+            "<tr><th>Stack</th><th>Job</th><th>Running for</th><th><abbr title=\"How long the job usually takes: \
              the median of the earlier runs of its package in the stack. A rough estimate: those were not all the \
-             same build as this one.\">Usually</th></tr>\n\
+             same build as this one.\">Usually</abbr></th></tr>\n\
              <tr><td title=\"hep\">hep</td><td title=\"llvm@21.1.0 /abcdefghijklmnopqrstuvwxyz234567 HEP\">\
              <a href=\"https://gitlab.example/grp/proj/-/jobs/301\"><code>llvm@21.1.0 /abcdefg HEP</code></a></td>\
              <td class=\"num\" title=\"started 2026-11-30 21:12 UTC\">2h 14m</td><td class=\"num\"></td></tr>\n\
@@ -2104,9 +2149,9 @@ mod tests {
             "</table>\n<h3 id=\"jobs\">Longest-running jobs</h3>\n<table>\n\
              <colgroup><col class=\"status\"><col class=\"time\"><col class=\"pr\"><col><col class=\"stack\">\
              <col class=\"job\"></colgroup>\n\
-             <tr><th>Running for</th><th title=\"How long the job usually takes: \
+             <tr><th>Running for</th><th><abbr title=\"How long the job usually takes: \
              the median of the earlier runs of its package in the stack. A rough estimate: those were not all the \
-             same build as this one.\">Usually</th><th>PR</th><th>Branch</th><th>Stack</th><th>Job</th></tr>\n\
+             same build as this one.\">Usually</abbr></th><th>PR</th><th>Branch</th><th>Stack</th><th>Job</th></tr>\n\
              <tr><td class=\"num\" title=\"started 2026-11-30 21:12 UTC\">2h 14m</td><td class=\"num\"></td>\
              <td class=\"num\"><a href=\"/org/repo/pull/9\">#9</a></td>\
              <td title=\"wip\"><a href=\"/org/repo/pull/9\"><code>wip</code></a></td>\
@@ -2121,11 +2166,17 @@ mod tests {
         assert!(html.contains("· <a href=\"#jobs\">Longest-running jobs</a> · <a href=\"#waiting\">Jobs waiting for a runner</a> · "));
         assert!(html.contains(
             "<code>root@6.36 /x HEP</code></a></td></tr>\n</table>\n<h3 id=\"waiting\">Jobs waiting for a runner</h3>\n<table>\n\
-             <colgroup><col class=\"status\"><col class=\"time\"><col></colgroup>\n\
-             <tr><th title=\"How long the job that has waited longest has been waiting\">Waiting for</th><th>Jobs</th>\
+             <colgroup><col class=\"status\"><col class=\"time\"><col class=\"pr\"><col></colgroup>\n\
+             <tr><th title=\"How long the job that has waited longest has been waiting\">Waiting for</th>\
+             <th><abbr title=\"How long a job with these tags usually waits for a runner: the median of the \
+             running jobs that got theirs in the last hour. The jobs that are still waiting do not say, as \
+             those that got a runner quickly are not among them.\">Usually</abbr></th><th>Jobs</th>\
              <th title=\"The tags a runner needs to have to pick the jobs up\">Runner tags</th></tr>\n\
-             <tr><td class=\"num\">26m 3s</td><td class=\"num\">4</td><td><code>medium spack x86_64_v3</code></td></tr>\n\
-             <tr><td class=\"num\">5m 0s</td><td class=\"num\">2</td><td><code>aarch64 medium spack</code></td></tr>\n\
+             <tr><td class=\"num\">26m 3s</td>\
+             <td class=\"num other\" title=\"Median of 4 running jobs that got a runner in the last hour\">5m 20s</td>\
+             <td class=\"num\">4</td><td><code>medium spack x86_64_v3</code></td></tr>\n\
+             <tr><td class=\"num\">5m 0s</td><td class=\"num\"></td><td class=\"num\">2</td>\
+             <td><code>aarch64 medium spack</code></td></tr>\n\
              </table>\n<p class=\"sub\">The tags of 1 more waiting job are not known.</p>\n<h2 id=\"recent\">"
         ));
         let pipelines = &html[html.find("<colgroup>").unwrap()..];
@@ -2134,7 +2185,8 @@ mod tests {
             "\ndevelop: running\n\nlongest-running jobs:\n#9 hep: 301 llvm@21.1.0 /abcdefg HEP, 2h 14m\n\
              develop parent pipeline: 401 e4s-generate, 10m 0s\n#9 hep: 302 root@6.36 /x HEP, 1m 15s\n\
              \njobs waiting for a runner, by the tags of the runner they need:\n\
-             4 jobs, longest for 26m 3s: medium spack x86_64_v3\n2 jobs, longest for 5m 0s: aarch64 medium spack\n\
+             4 jobs, longest for 26m 3s (usually 5m 20s): medium spack x86_64_v3\n\
+             2 jobs, longest for 5m 0s: aarch64 medium spack\n\
              1 more job: tags not known\n\
              \nfinished in the last 24 hours:\n"
         ));
@@ -2163,8 +2215,8 @@ mod tests {
         st.durations.insert("hep root".into(), runs(&[(1, 400), (2, 500)]));
         st.durations.insert("hep llvm".into(), runs(&[(1, 3000), (2, 4000)]));
         let (page, html) = (pr9(&st), index(&st, &cfg, 1796081600));
-        assert!(!page.contains("Median of") && !html.contains("Median of") && !page.contains("Unusually"));
-        assert!(!pr9_text(&st).contains("usually") && !index_text(&st, &cfg, 1796081600).contains("usually"));
+        assert!(!page.contains("runs of this package") && !html.contains("runs of this package"));
+        assert!(!pr9_text(&st).contains("usually") && !index_text(&st, &cfg, 1796081600).contains("HEP, 1m 15s (usually"));
         st.durations.get_mut("hep root").unwrap().took.push((3, 600));
         let usually = ">1m 15s</td><td class=\"num other\" title=\"Median of 3 earlier runs of this package in this stack\">8m 20s</td>";
         let (page, html) = (pr9(&st), index(&st, &cfg, 1796081600));
@@ -2192,13 +2244,14 @@ mod tests {
         assert!(pr9_text(&st).contains("HEP, 2h 14m (usually 1h 6m)\n"));
 
         // Nothing running, some waiting: the pipeline is held up by runners.
-        let none = Waiting { tags: String::new(), jobs: 3, since: 0 };
+        let none = Waiting { jobs: 3, ..Waiting::default() };
         let waiting = Active { pending: 3, waiting: vec![none], ..Active::default() };
         st.apply_active(13, 1796081207, Active::default(), vec![(31, waiting)]);
         let page = pr9(&st);
         assert!(page.contains("UTC: no job running, 3 <abbr title=") && page.contains("</abbr>.</p>\n<h2>Stacks</h2>"));
         // Jobs that need no tag are listed as such, and all are, so nothing is said of others.
-        let row = "<tr><td class=\"num\"></td><td class=\"num\">3</td><td><span class=\"other\">none</span></td></tr>\n</table>\n<h2 ";
+        let row = "<tr><td class=\"num\"></td><td class=\"num\"></td><td class=\"num\">3</td>\
+                   <td><span class=\"other\">none</span></td></tr>\n</table>\n<h2 ";
         assert!(index(&st, &cfg, 1796081600).contains(row));
         assert!(index_text(&st, &cfg, 1796081600).contains("need:\n3 jobs: no tags\n\nfinished"));
         st.apply_active(13, 1796081207, Active::default(), vec![(31, Active::default())]);

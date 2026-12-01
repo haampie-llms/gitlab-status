@@ -84,6 +84,11 @@ has waited longest has been waiting, the longest wait first. That shows which
 kind of runner is the bottleneck: many jobs that became ready a minute ago are
 a burst, a few that have been waiting for an hour are a shortage. It is not a
 place in a queue, as GitLab does not hand jobs out in the order they came in.
+For the same reason the jobs that are still waiting do not say how long a job
+waits: those that got a runner quickly are not among them. Next to the longest
+wait is therefore how long a job with those tags **usually waits**, which is
+the median wait of the running jobs that got their runner in the last hour.
+Jobs that started and have ended since are not seen, so it is a sample.
 
 The site uses plain HTML and CSS with automatic light/dark mode and a 60-second
 meta refresh. The only JavaScript is a one-liner that fetches `/sync.txt` into
@@ -104,8 +109,9 @@ outbound HTTPS requests and writes static files to disk.
    query fetches job counts (total, finished, failed) across all child
    pipelines. This drives the progress display and detects new failures so
    failed jobs are only re-fetched when the failure count changes. The same
-   query returns currently running jobs (with start times) and pending jobs
-   (with the tags they need a runner to have).
+   query returns currently running jobs (with start times) and pending jobs,
+   both with the tags they need a runner to have and when they were ready to
+   run.
    GitLab returns at most 100 of each per child pipeline, so if more than 100
    jobs are running in a single stack, the longest-running one may not appear,
    and of more than 100 waiting jobs the tags of the others are not known.
