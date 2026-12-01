@@ -566,8 +566,10 @@ fn longest_running_all(st: &State, max: usize) -> Vec<(&Pipeline, &str, &Running
 
 /// The jobs that wait for a runner in all running pipelines (superseded ones
 /// too, as in `busy_total`), by the tags they need a runner to have: the tags,
-/// the jobs, and how long the first of them has been waiting, the longest wait
-/// first. Each pipeline is read at its own time, as in `longest_running_all`.
+/// the jobs, and how long the one that has waited longest has been waiting,
+/// the longest wait first. That is no place in a queue: GitLab does not hand
+/// jobs out in the order they came in. Each pipeline is read at its own time,
+/// as in `longest_running_all`.
 /// Also returns how many waiting jobs are not among them, as GitLab lists at
 /// most 100 of a stack.
 fn waiting_all(st: &State) -> (Vec<(&str, u32, i64)>, u32) {
@@ -1152,7 +1154,7 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
                 out,
                 "<h3 id=\"{WAITING_ANCHOR}\">{WAITING}</h3>\n<table>\n\
                  <colgroup><col class=\"status\"><col class=\"time\"><col></colgroup>\n\
-                 <tr><th title=\"How long the first of the jobs has been waiting\">Waiting for</th><th>Jobs</th>\
+                 <tr><th title=\"How long the job that has waited longest has been waiting\">Waiting for</th><th>Jobs</th>\
                  <th title=\"The tags a runner needs to have to pick the jobs up\">Runner tags</th></tr>\n"
             );
             for (tags, jobs, wait) in &waiting {
@@ -2120,7 +2122,7 @@ mod tests {
         assert!(html.contains(
             "<code>root@6.36 /x HEP</code></a></td></tr>\n</table>\n<h3 id=\"waiting\">Jobs waiting for a runner</h3>\n<table>\n\
              <colgroup><col class=\"status\"><col class=\"time\"><col></colgroup>\n\
-             <tr><th title=\"How long the first of the jobs has been waiting\">Waiting for</th><th>Jobs</th>\
+             <tr><th title=\"How long the job that has waited longest has been waiting\">Waiting for</th><th>Jobs</th>\
              <th title=\"The tags a runner needs to have to pick the jobs up\">Runner tags</th></tr>\n\
              <tr><td class=\"num\">26m 3s</td><td class=\"num\">4</td><td><code>medium spack x86_64_v3</code></td></tr>\n\
              <tr><td class=\"num\">5m 0s</td><td class=\"num\">2</td><td><code>aarch64 medium spack</code></td></tr>\n\

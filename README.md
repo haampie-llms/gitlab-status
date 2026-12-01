@@ -79,10 +79,11 @@ matched by package name only, so they can be builds of another version or with
 other variants, and a package needs three of them before either is shown.
 
 Below the longest-running jobs, the overview lists the **jobs waiting for a
-runner** by the tags they need a runner to have, with how long the first of
-them has been waiting, the longest wait first. That shows which kind of runner
-is the bottleneck: many jobs that were queued a minute ago are a burst, a few
-that have been waiting for an hour are a shortage.
+runner** by the tags they need a runner to have, with how long the one that
+has waited longest has been waiting, the longest wait first. That shows which
+kind of runner is the bottleneck: many jobs that became ready a minute ago are
+a burst, a few that have been waiting for an hour are a shortage. It is not a
+place in a queue, as GitLab does not hand jobs out in the order they came in.
 
 The site uses plain HTML and CSS with automatic light/dark mode and a 60-second
 meta refresh. The only JavaScript is a one-liner that fetches `/sync.txt` into
