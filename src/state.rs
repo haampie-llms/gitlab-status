@@ -26,6 +26,15 @@ pub struct Running {
     pub started: i64,
 }
 
+/// A job that waits for a runner.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Queued {
+    pub id: u64,
+    pub name: String,
+    /// Since when it has been waiting (0 if unknown).
+    pub since: i64,
+}
+
 /// The jobs of a pipeline that need a runner with one set of tags: those that
 /// wait for one, and how long those that are running waited.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -41,6 +50,9 @@ pub struct Waiting {
     /// waits, as the ones that got a runner quickly are no longer among them.
     #[serde(default)]
     pub started: Vec<u32>,
+    /// The waiting jobs themselves, the one that has waited longest first.
+    #[serde(default)]
+    pub listed: Vec<Queued>,
 }
 
 /// Snapshot of a pipeline's running and pending jobs as of `Pipeline::active_at`.
@@ -1164,7 +1176,7 @@ mod tests {
             partial: false,
             pending: 2,
             pending_since: 140,
-            waiting: vec![Waiting { tags: "medium x86_64".into(), jobs: 2, since: 140, started: vec![10] }],
+            waiting: vec![Waiting { tags: "medium x86_64".into(), jobs: 2, since: 140, started: vec![10], listed: vec![] }],
         };
         s.dirty_refs.clear();
         s.apply_active(10, 200, Active::default(), vec![(11, busy.clone()), (99, busy.clone())]);

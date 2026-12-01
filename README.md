@@ -25,6 +25,7 @@ this site's hostname takes you directly to its CI status.
 | `/<owner>/<repo>/commit/<sha>`, `/<owner>/<repo>/pull/<number>/commits/<sha>` | Pipeline status for a specific commit (either the PR head or the CI merge commit) |
 | `/<owner>/<repo>/tree/<branch>` | Pipeline status for a non-PR branch |
 | `/<owner>/<repo>/job/<id>` (also `….txt`) | Excerpt from the end of a failed job's log (plain text only) |
+| `/waiting` | The jobs waiting for a runner, by the tags they need, each with its pull request, stack, and pipeline |
 | `/sync.txt` | Single-line sync timestamp and remaining backlog |
 | `/status.json` | Sync status, queue length, and request/error counters |
 | `/llms.txt` | Site summary for LLM agents |
@@ -88,7 +89,9 @@ For the same reason the jobs that are still waiting do not say how long a job
 waits: those that got a runner quickly are not among them. Next to the longest
 wait is therefore how long a job with those tags **usually waits**, which is
 the median wait of the running jobs that got their runner in the last hour.
-Jobs that started and have ended since are not seen, so it is a sample.
+Jobs that started and have ended since are not seen, so it is a sample. The
+tags of a row link to the jobs themselves on `/waiting`: which pull requests
+they belong to, in which stack and pipeline, and how long each has been waiting.
 
 The site uses plain HTML and CSS with automatic light/dark mode and a 60-second
 meta refresh. The only JavaScript is a one-liner that fetches `/sync.txt` into
@@ -109,9 +112,9 @@ outbound HTTPS requests and writes static files to disk.
    query fetches job counts (total, finished, failed) across all child
    pipelines. This drives the progress display and detects new failures so
    failed jobs are only re-fetched when the failure count changes. The same
-   query returns currently running jobs (with start times) and pending jobs,
-   both with the tags they need a runner to have and when they were ready to
-   run.
+   query returns currently running jobs (with start times) and pending jobs
+   (with their names), both with the tags they need a runner to have and when
+   they were ready to run.
    GitLab returns at most 100 of each per child pipeline, so if more than 100
    jobs are running in a single stack, the longest-running one may not appear,
    and of more than 100 waiting jobs the tags of the others are not known.
@@ -140,7 +143,7 @@ outbound HTTPS requests and writes static files to disk.
 
 The daemon keeps the last 7 days of pipelines in memory and periodically writes
 a JSON snapshot so restarts resume without a full backfill. Only failed jobs are
-stored, the jobs that are running at the moment, and the run times of the last
+stored, the jobs that are running or waiting for a runner at the moment, and the run times of the last
 nine finished jobs per package and stack. Full logs are never stored; only the excerpts are saved on disk (about
 1.5 KB compressed per failed job) and cleaned up once their pipeline expires.
 

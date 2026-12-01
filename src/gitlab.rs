@@ -7,7 +7,7 @@
 //! When no higher-priority tasks are pending, the poller fetches the tail of
 //! each failed job's log once and writes an excerpt to the output directory.
 
-use crate::state::{Active, Bridge, Info, Job, Running, Task, Waiting};
+use crate::state::{Active, Bridge, Info, Job, Queued, Running, Task, Waiting};
 use crate::{excerpt, log, render, time, Shared};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -187,27 +187,28 @@ fn parse_active(v: &serde_json::Value, now: i64) -> Option<(Active, Vec<(u64, Ac
             at
         };
         let at = |j: &serde_json::Value, key: &str| j[key].as_str().and_then(time::parse).unwrap_or(0);
-        // Of a pending job when it was queued, of a running one also when it started.
-        let groups: Vec<(usize, i64, Option<i64>)> = ["pending", "running"]
+        let groups: Vec<(usize, &serde_json::Value, bool)> = ["pending", "running"]
             .into_iter()
             .flat_map(|key| jobs(key).filter(|j| j["kind"] != "BRIDGE").map(move |j| (key, j)))
-            .map(|(key, j)| (tagged(j), at(j, "queuedAt"), (key == "running").then(|| at(j, "startedAt"))))
+            .map(|(key, j)| (tagged(j), j, key == "running"))
             .collect();
-        for (i, queued, started) in groups {
-            let w = &mut waiting[i];
-            match started {
-                None => {
-                    w.jobs += 1;
-                    w.since = [w.since, queued].into_iter().filter(|t| *t > 0).min().unwrap_or(0);
+        for (i, j, running) in groups {
+            let (w, queued, started) = (&mut waiting[i], at(j, "queuedAt"), at(j, "startedAt"));
+            if !running {
+                w.jobs += 1;
+                w.since = [w.since, queued].into_iter().filter(|t| *t > 0).min().unwrap_or(0);
+                if let (Some(id), Some(name)) = (gid(&j["id"]), j["name"].as_str()) {
+                    w.listed.push(Queued { id, name: name.to_string(), since: queued });
                 }
-                Some(started) if queued > 0 && started >= now - RECENT => {
-                    w.started.push((started - queued).clamp(0, u32::MAX as i64) as u32);
-                }
-                Some(_) => {}
+            } else if queued > 0 && started > 0 && started >= now - RECENT {
+                w.started.push((started - queued).clamp(0, u32::MAX as i64) as u32);
             }
         }
         waiting.retain(|w| w.jobs > 0 || !w.started.is_empty());
-        waiting.iter_mut().for_each(|w| w.started.sort_unstable());
+        for w in &mut waiting {
+            w.started.sort_unstable();
+            w.listed.sort_by_key(|j| (j.since, j.id));
+        }
         waiting.sort_by(|a, b| a.tags.cmp(&b.tags));
         Active {
             running,
@@ -685,16 +686,17 @@ impl Poller {
     /// When `going` is true, also queries running and pending jobs (GitLab caps
     /// these at 100 per pipeline in arbitrary order, so very large stacks may
     /// omit the longest-running job, and the tags of some pending jobs). The
-    /// tags and queue times cost nothing to speak of: the complexity of the
-    /// query goes from 68 to 80 of 200, and it takes as long. Returns false on
-    /// failure so the caller can
+    /// tags, queue times and names of pending jobs cost nothing to speak of:
+    /// the complexity of the query goes from 68 to 88 of 200, and it takes as
+    /// long. Returns false on failure so the caller can
     /// fall back to fetching failed jobs directly.
     fn job_counts(&mut self, pipeline: u64, going: bool) -> bool {
         let shared = self.shared.clone();
         let active = if going {
             "running: jobs(retried: false, statuses: [RUNNING], first: 100) \
              { count nodes { id name kind startedAt queuedAt tags } } \
-             pending: jobs(retried: false, statuses: [PENDING], first: 100) { count nodes { kind queuedAt tags } } "
+             pending: jobs(retried: false, statuses: [PENDING], first: 100) \
+             { count nodes { id name kind queuedAt tags } } "
         } else {
             ""
         };
@@ -819,10 +821,13 @@ mod tests {
                     {"id":"gid://gitlab/Ci::Build/13","name":"just picked up","kind":"BUILD","startedAt":null,
                      "queuedAt":"2026-12-01T11:39:00Z","tags":["spack","huge"]}]},
                 "pending":{"count":34,"nodes":[
-                    {"kind":"BUILD","queuedAt":"2026-12-01T11:31:11Z","tags":["spack","x86_64_v3","medium"]},
-                    {"kind":"BUILD","queuedAt":"2026-12-01T11:28:00Z","tags":["spack","aarch64","medium"]},
-                    {"kind":"BRIDGE","queuedAt":"2026-12-01T11:20:00Z","tags":[]},
-                    {"kind":"BUILD","queuedAt":"2026-12-01T11:25:00Z","tags":["medium","spack","x86_64_v3"]}]}}]}}}}}"#;
+                    {"id":"gid://gitlab/Ci::Build/21","name":"zlib@1.3 /def E4S","kind":"BUILD",
+                     "queuedAt":"2026-12-01T11:31:11Z","tags":["spack","x86_64_v3","medium"]},
+                    {"id":"gid://gitlab/Ci::Build/22","name":"curl@8 /ghi E4S","kind":"BUILD",
+                     "queuedAt":"2026-12-01T11:28:00Z","tags":["spack","aarch64","medium"]},
+                    {"id":"gid://gitlab/Ci::Bridge/23","name":"child","kind":"BRIDGE","queuedAt":"2026-12-01T11:20:00Z","tags":[]},
+                    {"id":"gid://gitlab/Ci::Build/24","name":"hdf5@1.14 /jkl E4S","kind":"BUILD",
+                     "queuedAt":"2026-12-01T11:25:00Z","tags":["medium","spack","x86_64_v3"]}]}}]}}}}}"#;
         let v: serde_json::Value = serde_json::from_str(body).unwrap();
         let at = |s: &str| time::parse(s).unwrap();
         let (own, children) = parse_active(&v, at("2026-12-01T11:40:00Z")).unwrap();
@@ -837,12 +842,22 @@ mod tests {
         // The waiting jobs that are listed, by their tags in any order, with the first to be queued,
         // and how long the running jobs with those tags waited. One that started over an hour ago
         // tells nothing of the wait now, nor does one that has no start time yet.
-        let waiting = |tags: &str, jobs, since, started: &[u32]| Waiting { tags: tags.into(), jobs, since: at(since), started: started.to_vec() };
+        let job = |id, name: &str, since| Queued { id, name: name.into(), since: at(since) };
+        let waiting = |tags: &str, since, started: &[u32], listed: Vec<Queued>| Waiting {
+            tags: tags.into(),
+            jobs: listed.len() as u32,
+            since: at(since),
+            started: started.to_vec(),
+            listed,
+        };
+        // The jobs themselves are listed too, the one that has waited longest first.
+        let curl = job(22, "curl@8 /ghi E4S", "2026-12-01T11:28:00Z");
+        let (hdf5, zlib) = (job(24, "hdf5@1.14 /jkl E4S", "2026-12-01T11:25:00Z"), job(21, "zlib@1.3 /def E4S", "2026-12-01T11:31:11Z"));
         assert_eq!(
             e4s.waiting,
             [
-                waiting("aarch64 medium spack", 1, "2026-12-01T11:28:00Z", &[]),
-                waiting("medium spack x86_64_v3", 2, "2026-12-01T11:25:00Z", &[120])
+                waiting("aarch64 medium spack", "2026-12-01T11:28:00Z", &[], vec![curl]),
+                waiting("medium spack x86_64_v3", "2026-12-01T11:25:00Z", &[120], vec![hdf5, zlib])
             ]
         );
         let names: Vec<&str> = e4s.running.iter().map(|j| j.name.as_str()).collect();
