@@ -617,14 +617,18 @@ fn waiting_all(st: &State) -> (Vec<Queue<'_>>, u32) {
     }
     let mut rows: Vec<Queue> = by_tags.into_values().collect();
     for q in &mut rows {
-        let mut started = started.remove(q.tags).unwrap_or_default();
-        started.sort_unstable();
-        let middle = (started.len().saturating_sub(1) / 2, started.len() / 2);
-        q.usual = started.get(middle.1).map(|high| ((started[middle.0] as i64 + *high as i64) / 2, started.len()));
+        q.usual = median(started.remove(q.tags).unwrap_or_default());
         q.listed.sort_by_key(|(_, _, j, wait)| (std::cmp::Reverse(*wait), j.id));
     }
     rows.sort_by_key(|q| (std::cmp::Reverse(q.longest), std::cmp::Reverse(q.jobs), q.tags));
     (rows, unknown)
+}
+
+/// The median of `secs` and how many they are, if any.
+fn median(mut secs: Vec<u32>) -> Option<(i64, usize)> {
+    secs.sort_unstable();
+    let middle = (secs.len().saturating_sub(1) / 2, secs.len() / 2);
+    secs.get(middle.1).map(|high| ((secs[middle.0] as i64 + *high as i64) / 2, secs.len()))
 }
 
 /// The Stack and Job cells of a row in a table of running or waiting jobs.
@@ -1093,6 +1097,9 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
         }
         if i == 0 && !waiting.is_empty() {
             let _ = write!(jump, " · <a href=\"#{WAITING_ANCHOR}\">{WAITING}</a>");
+        }
+        if i == 0 {
+            let _ = write!(jump, " · <a href=\"{FLOOR_PAGE}.html\">3D floor</a>");
         }
     }
     if !jump.is_empty() {
@@ -1800,6 +1807,123 @@ fn waiting_text(st: &State, cfg: &Config) -> String {
     out
 }
 
+/// The page that draws the running pipelines as the floor of a warehouse, in
+/// 3D. It is the same for every site and reads what it shows from `FLOOR_DATA`.
+const FLOOR_PAGE: &str = "/floor";
+const FLOOR_DATA: &str = "floor.json";
+const FLOOR_HTML: &str = include_str!("floor.html");
+
+/// What `/floor` draws: every running pipeline (superseded ones too, as in
+/// `busy_total`) with the jobs of its stacks, and the sets of runner tags
+/// ("pools") those jobs need. Jobs are arrays to keep the file small:
+/// running `[id, name, started, pool, usual, slow]`, waiting `[id, name,
+/// since, pool, usual]` and failed `[id, name, reason, allowed, also]`, where
+/// `also` names where else the job fails (`develop, #8009`, or nothing), and
+/// `pool` is an index into `pools` and `usual` the median run time of earlier
+/// runs (0 if unknown). `gone` are the pipelines that ended in the last quarter
+/// of an hour, so that the page can show how one that left the floor ended.
+/// The time itself is left out, so that the file only changes when a pipeline does.
+fn floor_json(st: &State, cfg: &Config, also: &Elsewhere, now: i64) -> String {
+    use serde_json::json;
+    let going: Vec<&Pipeline> = st.pipelines.values().filter(|p| !is_done(&p.status) && p.active_at > 0).collect();
+    // The pools: those with a job now, and those that had one running this week.
+    let mut waited: BTreeMap<&str, Vec<u32>> = st.peaks.keys().map(|tags| (tags.as_str(), Vec::new())).collect();
+    for (_, active) in going.iter().flat_map(|p| p.active()) {
+        for job in &active.running {
+            waited.entry(&job.tags).or_default();
+        }
+        for w in &active.waiting {
+            waited.entry(&w.tags).or_default().extend(&w.started);
+        }
+    }
+    let pool = |tags: &str| waited.keys().position(|t| *t == tags).unwrap_or(0);
+    let usual = |stack: &str, name: &str| st.usual(stack, name).filter(Usual::enough);
+    let jobs = |stack: &str, active: &Active, failed: &[Job], me: Origin, at: i64| {
+        let run: Vec<_> = active
+            .running
+            .iter()
+            .map(|j| {
+                let u = usual(stack, &j.name);
+                let slow = u.map_or(false, |u| u.exceeded(at - j.started));
+                json!([j.id, short_name(&j.name), j.started, pool(&j.tags), u.map_or(0, |u| u.median), slow as u8])
+            })
+            .collect();
+        let wait: Vec<_> = active
+            .waiting
+            .iter()
+            .flat_map(|w| w.listed.iter().map(move |j| (w.tags.as_str(), j)))
+            .map(|(tags, j)| {
+                json!([j.id, short_name(&j.name), j.since, pool(tags), usual(stack, &j.name).map_or(0, |u| u.median)])
+            })
+            .collect();
+        let fail: Vec<_> = failed
+            .iter()
+            .map(|j| {
+                let others = also_text(&also.others(stack, j, me), 3);
+                json!([j.id, short_name(&j.name), j.reason, j.allow_failure as u8, others])
+            })
+            .collect();
+        (run, wait, fail)
+    };
+    let pipelines: Vec<_> = going
+        .iter()
+        .map(|p| {
+            let mut name = match pr_ref(&p.ref_) {
+                Some((n, _)) => format!("#{n} {}", branch_name(st, &p.ref_)),
+                None => p.ref_.clone(),
+            };
+            // As in `pipeline_cells`: a pipeline that is not the newest of its
+            // branch is told apart from that one, and has its page by its commit.
+            let earlier = superseded(st, p);
+            if earlier {
+                name.push_str(" (earlier pipeline)");
+            }
+            let url = match earlier && is_sha(&p.sha) {
+                true => Some(format!("/{}/commit/{}", cfg.github_repo, p.sha)),
+                false => ref_url(cfg, &p.ref_),
+            };
+            let mut stacks = Vec::new();
+            // The jobs of the parent itself, which is no stack and has no counts.
+            if !p.active.is_empty() || !p.failed.is_empty() {
+                let (run, wait, fail) = jobs("", &p.active, &p.failed, origin(&p.ref_), p.active_at);
+                stacks.push(json!({ "name": "", "total": 0, "done": 0, "running": p.active.running_total,
+                    "pending": p.active.pending, "run": run, "wait": wait, "fail": fail }));
+            }
+            for (stack, c) in p.stacks.iter().filter_map(|s| Some((s.name.as_str(), s.child.as_ref()?))) {
+                let (run, wait, fail) = jobs(stack, &c.active, &c.failed, origin(&p.ref_), p.active_at);
+                stacks.push(json!({ "name": stack, "total": c.jobs_total, "done": c.jobs_done,
+                    "running": c.active.running_total, "pending": c.active.pending,
+                    "run": run, "wait": wait, "fail": fail }));
+            }
+            json!({ "id": p.id, "name": name, "url": url, "at": p.active_at, "created": p.created,
+                "unstarted": p.unstarted(), "stacks": stacks })
+        })
+        .collect();
+    let pools: Vec<_> = waited
+        .iter()
+        .map(|(tags, secs)| {
+            let wait = median(secs.clone());
+            json!({ "tags": tags, "peak": st.peak(tags), "wait": wait.map(|w| w.0), "waited": wait.map_or(0, |w| w.1) })
+        })
+        .collect();
+    let gone: Vec<_> = st
+        .pipelines
+        .values()
+        .filter(|p| is_done(&p.status) && p.active_at > 0 && now - p.updated < 900)
+        .map(|p| json!({ "id": p.id, "status": p.status }))
+        .collect();
+    let mut out = json!({
+        "repo": cfg.github_repo,
+        "job": format!("{}/{}/-/jobs/", cfg.gitlab_url, cfg.project),
+        "pools": pools,
+        "pipelines": pipelines,
+        "gone": gone,
+    })
+    .to_string();
+    out.push('\n');
+    out
+}
+
 /// Generates `/llms.txt` (https://llmstxt.org) describing available endpoints.
 fn llms_txt(cfg: &Config) -> String {
     format!(
@@ -1912,6 +2036,7 @@ pub fn pass(shared: &Shared, site: &mut Site) {
             // The jobs waiting for a runner change with the pipelines of the index.
             files.push((format!("{}.html", &WAITING_PAGE[1..]), waiting_page(st, cfg)));
             files.push((format!("{}.txt", &WAITING_PAGE[1..]), waiting_text(st, cfg)));
+            files.push((FLOOR_DATA.into(), floor_json(st, cfg, &also, now)));
         }
         for ref_ in dirty {
             // All mirror branches of one PR share its page.
@@ -1969,6 +2094,7 @@ pub fn pass(shared: &Shared, site: &mut Site) {
         files.push(("404.txt".into(), format!("no GitLab CI pipeline for this URL in the last {days} days\n")));
         files.push(("404-job.txt".into(), no_excerpt(cfg)));
         files.push(("llms.txt".into(), llms_txt(cfg)));
+        files.push((format!("{}.html", &FLOOR_PAGE[1..]), FLOOR_HTML.into()));
     }
     files.push(("sync.txt".into(), sync_line(shared)));
     files.push(("status.json".into(), status_json(shared, pipelines, children)));
@@ -2148,7 +2274,7 @@ mod tests {
         };
         st.apply_jobs(13, Some(30), vec![zlib(201)], false);
         let at = 1796081207;
-        let run = |id, name: &str, ago| Running { id, name: name.into(), started: at - ago };
+        let run = |id, name: &str, ago| Running { id, name: name.into(), started: at - ago, tags: String::new() };
         let queued = |id, name: &str, ago| Queued { id, name: name.into(), since: at - ago };
         st.apply_active(
             13,
@@ -2246,6 +2372,59 @@ mod tests {
     }
 
     #[test]
+    fn floor() {
+        use serde_json::json;
+        let (cfg, st) = (cfg(), busy_state());
+        let v: serde_json::Value = serde_json::from_str(&floor_json(&st, &cfg, &Elsewhere::new(&st), 1796081600)).unwrap();
+        assert_eq!((&v["repo"], &v["job"]), (&json!("org/repo"), &json!("https://gitlab.example/grp/proj/-/jobs/")));
+        // The pools: every set of tags with a job, and what is known of its runners. The running
+        // jobs here have no tags, and the most that ran at once is the two that were listed.
+        assert_eq!(
+            v["pools"],
+            json!([
+                { "tags": "", "peak": 2, "wait": null, "waited": 0 },
+                { "tags": "aarch64 medium spack", "peak": 0, "wait": null, "waited": 0 },
+                { "tags": "huge spack", "peak": 0, "wait": 5, "waited": 1 },
+                { "tags": "medium spack x86_64_v3", "peak": 0, "wait": 320, "waited": 4 },
+            ])
+        );
+        // Only the running pipelines that have been looked at, with the stacks that have a child.
+        let pipes = v["pipelines"].as_array().unwrap();
+        let names: Vec<&str> = pipes.iter().map(|p| p["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["#9 wip"]);
+        let p = &pipes[0];
+        assert_eq!((&p["id"], &p["url"], &p["at"]), (&json!(13), &json!("/org/repo/pull/9"), &json!(1796081207)));
+        let hep = p["stacks"].as_array().unwrap().iter().find(|s| s["name"] == "hep").unwrap();
+        assert_eq!((&hep["total"], &hep["done"], &hep["running"], &hep["pending"]), (&json!(90), &json!(20), &json!(14), &json!(7)));
+        // Jobs name their pool by its place in the list, and have short names.
+        assert_eq!(hep["run"][0], json!([301, "llvm@21.1.0 /abcdefg HEP", 1796081207 - 8040, 0, 0, 0]));
+        assert_eq!(hep["wait"][0], json!([501, "py-a@1 /aaaaaaa HEP", 1796081207 - 300, 1, 0]));
+        assert_eq!(hep["wait"][2], json!([503, "cmake@4 /c HEP", 1796081207 - 1563, 3, 0]));
+        let e4s = p["stacks"].as_array().unwrap().iter().find(|s| s["name"] == "e4s").unwrap();
+        // The failed job also fails in `develop` and in another pull request, which is said.
+        assert_eq!(e4s["fail"], json!([[201, "zlib@1.3 /5ksylb6 E4S", "script_failure", 0, "develop, #7"]]));
+        // A pipeline that has just ended is no longer on the floor, but is named with how it ended.
+        let mut st = st;
+        let ended = Info {
+            id: 13,
+            ref_: "pr9_wip".into(),
+            sha: "a".repeat(40),
+            status: "failed".into(),
+            source: "push".into(),
+            created: 1796081207,
+            updated: 1796081550,
+        };
+        st.apply_parent(ended);
+        let v: serde_json::Value = serde_json::from_str(&floor_json(&st, &cfg, &Elsewhere::new(&st), 1796081600)).unwrap();
+        assert_eq!((&v["pipelines"], &v["gone"]), (&json!([]), &json!([{ "id": 13, "status": "failed" }])));
+        let v: serde_json::Value = serde_json::from_str(&floor_json(&st, &cfg, &Elsewhere::new(&st), 1796081600 + 900)).unwrap();
+        assert_eq!(v["gone"], json!([]));
+        // The page itself is the same everywhere and reads that file.
+        assert!(FLOOR_HTML.contains("const DATA = 'floor.json';") && FLOOR_DATA == "floor.json");
+        assert!(index(&st, &cfg, 1796081600).contains(" · <a href=\"/floor.html\">3D floor</a>"));
+    }
+
+    #[test]
     fn running_jobs() {
         use crate::state::Waiting;
         let (cfg, mut st) = (cfg(), busy_state());
@@ -2295,7 +2474,7 @@ mod tests {
         ));
 
         // It also lists the longest-running jobs of all running pipelines, under those pipelines.
-        let run = |id, name: &str, ago: i64| Running { id, name: name.into(), started: 1796081500 - ago };
+        let run = |id, name: &str, ago: i64| Running { id, name: name.into(), started: 1796081500 - ago, tags: String::new() };
         let generate = Active { running: vec![run(401, "e4s-generate", 600)], running_total: 1, ..Active::default() };
         st.apply_active(11, 1796081500, generate, vec![]);
         let html = index(&st, &cfg, 1796081600);

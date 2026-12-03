@@ -24,6 +24,9 @@ pub struct Running {
     pub id: u64,
     pub name: String,
     pub started: i64,
+    /// The tags its runner had to have, as in `Waiting::tags`.
+    #[serde(default)]
+    pub tags: String,
 }
 
 /// A job that waits for a runner.
@@ -350,6 +353,13 @@ pub struct State {
     /// is not at the next has ended in between.
     #[serde(default)]
     pub durations: BTreeMap<String, Runs>,
+    /// The most jobs seen running at once on runners with one set of tags, by
+    /// those tags and by day (days since 1970). Nothing says how many runners
+    /// there are, so this stands in for it: the bays painted on the floor of
+    /// `/floor`. It is a lower bound, as GitLab lists at most 100 running jobs
+    /// of a stack.
+    #[serde(default)]
+    pub peaks: BTreeMap<String, BTreeMap<i64, u32>>,
     /// Whether log excerpt fetching is enabled.
     #[serde(skip)]
     pub want_excerpts: bool,
@@ -807,11 +817,39 @@ impl State {
             }
         }
         let ref_ = p.ref_.clone();
+        self.note_peaks(at);
         if changed {
             self.touch(&ref_);
         } else if timed {
             self.version += 1;
         }
+    }
+
+    /// How many jobs are running on runners with each set of tags, in all
+    /// running pipelines, as far as GitLab listed them. Each pipeline is read
+    /// at its own time, so this is only roughly one moment.
+    pub fn running_by_tags(&self) -> BTreeMap<&str, u32> {
+        let mut out = BTreeMap::new();
+        for p in self.pipelines.values() {
+            for job in p.active().into_iter().flat_map(|(_, a)| &a.running) {
+                *out.entry(job.tags.as_str()).or_default() += 1;
+            }
+        }
+        out
+    }
+
+    /// Raises today's entry of `peaks` to what is running now.
+    fn note_peaks(&mut self, now: i64) {
+        let running: Vec<(String, u32)> = self.running_by_tags().into_iter().map(|(t, n)| (t.to_string(), n)).collect();
+        for (tags, n) in running {
+            let day = self.peaks.entry(tags).or_default().entry(now.div_euclid(86400)).or_default();
+            *day = (*day).max(n);
+        }
+    }
+
+    /// The most jobs seen running at once with each set of tags (see `peaks`).
+    pub fn peak(&self, tags: &str) -> u32 {
+        self.peaks.get(tags).and_then(|days| days.values().max()).copied().unwrap_or(0)
     }
 
     /// Result of `GET pipelines/:id/jobs?scope[]=failed` for a parent
@@ -1049,6 +1087,10 @@ impl State {
             self.remove(*id);
         }
         self.durations.retain(|_, runs| runs.last >= cutoff && !runs.took.is_empty());
+        self.peaks.retain(|_, days| {
+            days.retain(|day, _| (day + 1) * 86400 > cutoff);
+            !days.is_empty()
+        });
         if !old.is_empty() {
             let tracked: HashSet<u64> =
                 self.pipelines.values().filter_map(|p| pr_ref(&p.ref_).map(|(n, _)| n)).collect();
@@ -1171,7 +1213,7 @@ mod tests {
         s.apply_parent(info(10, "running", 100));
         s.apply_bridges(10, vec![bridge(1, "e4s-build", "running", Some((11, "running")))]);
         let busy = Active {
-            running: vec![Running { id: 5, name: "llvm".into(), started: 150 }],
+            running: vec![Running { id: 5, name: "llvm".into(), started: 150, tags: "large x86_64".into() }],
             running_total: 1,
             partial: false,
             pending: 2,
@@ -1209,7 +1251,7 @@ mod tests {
         let mut s = State::default();
         s.apply_parent(info(10, "running", 100));
         s.apply_bridges(10, vec![bridge(1, "e4s-build", "running", Some((11, "running")))]);
-        let run = |id, name: &str, started| Running { id, name: name.into(), started };
+        let run = |id, name: &str, started| Running { id, name: name.into(), started, tags: String::new() };
         let (llvm, zlib) = (run(5, "llvm@21.1.0 /abc E4S", 400), run(6, "zlib@1.3 /def E4S", 900));
         let (curl, hdf5) = (run(7, "curl@8 /ghi E4S", 950), run(8, "hdf5@1.14 /jkl E4S", 960));
         let listed = |jobs: &[&Running]| Active {

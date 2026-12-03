@@ -1,0 +1,2871 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>CI floor</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='2' y='2' width='12' height='12' fill='%23888888'/%3E%3C/svg%3E">
+<style>
+:root { color-scheme: light dark; --bg: #f6f8fa; --fg: #1f2328; --dim: #656d76; --line: #d0d7de;
+  --panel: rgba(255, 255, 255, 0.92); --hover: #f3f4f6; --link: #0969da; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0d1117; --fg: #e6edf3; --dim: #8b949e; --line: #30363d;
+    --panel: rgba(22, 27, 34, 0.92); --hover: #1c2128; --link: #58a6ff; }
+}
+:root.night { color-scheme: dark; --bg: #070a0f; --fg: #e6edf3; --dim: #8b98a8; --line: #232c3b;
+  --panel: rgba(12, 16, 24, 0.9); --hover: #17202e; --link: #66b2ff; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg);
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#gl { touch-action: none; cursor: grab; outline: none; }
+#gl.drag { cursor: grabbing; }
+a, a:visited { color: var(--link); }
+.panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  padding: 8px 10px; box-sizing: border-box; }
+.dim { color: var(--dim); }
+#top { top: 10px; left: 10px; width: 25em; max-width: calc(100vw - 20px); max-height: calc(100vh - 70px); overflow: auto; }
+#top h1 { font-size: 15px; margin: 0 0 2px; }
+#views { margin: 6px 0 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+#views a, #views button { padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; text-decoration: none; color: var(--fg); background: none; font: inherit; cursor: pointer; }
+#views a:hover, #views a.on, #views button:hover, #views button.on { background: var(--hover); border-color: var(--dim); }
+summary { cursor: pointer; color: var(--dim); }
+#chips { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 6px 0 4px; color: var(--dim); }
+#chips i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+#legend ul { list-style: none; margin: 4px 0 0; padding: 0; }
+#legend li { margin: 4px 0; padding-left: 20px; position: relative; }
+#legend i { position: absolute; left: 0; top: 3px; width: 12px; height: 12px; border-radius: 2px; box-sizing: border-box; }
+#legend i.frame { background: none; border: 2px solid var(--c-wire); }
+#side { top: 10px; right: 10px; width: 33em; max-width: calc(100vw - 20px); max-height: calc(100vh - 70px); overflow: auto; }
+#pipes { border-collapse: collapse; width: 100%; margin-top: 4px; table-layout: fixed; }
+#pipes th, #pipes td { padding: 2px 5px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums; }
+#pipes th { color: var(--dim); font-weight: normal; }
+#pipes th, #pipes td { width: 4em; }
+#pipes th:first-child, #pipes td:first-child { text-align: left; width: auto; }
+#pipes tbody tr { cursor: pointer; }
+#pipes tbody tr:hover td, #pipes tr.on td { background: var(--hover); }
+#pipes tr.on td:first-child { font-weight: bold; }
+#sel { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+#sel:empty { display: none; }
+#sel b, #tip b { display: block; overflow-wrap: anywhere; }
+#sel p, #tip p { margin: 2px 0 0; }
+#help { bottom: 10px; left: 10px; max-width: calc(100vw - 20px); }
+#help { cursor: pointer; }
+#keys { bottom: 54px; left: 10px; display: grid; grid-template-columns: repeat(3, auto 1fr); gap: 4px 8px; align-items: baseline; z-index: 2; }
+#keys kbd { font: inherit; font-weight: 600; white-space: nowrap; }
+#keys span { color: var(--dim); margin-right: 10px; white-space: nowrap; }
+body.tv #keys { display: none; }
+#tip { pointer-events: none; max-width: 30em; z-index: 2; }
+#caption { bottom: 64px; left: 50%; transform: translateX(-50%); max-width: min(46em, calc(100vw - 20px)); text-align: center;
+  font-size: 16px; padding: 10px 18px; pointer-events: none; }
+#caption b { font-size: 19px; display: block; overflow-wrap: anywhere; }
+#caption p { margin: 2px 0 0; }
+#caption p.dim { font-size: 12px; margin-top: 6px; }
+#find { top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 6px 10px; z-index: 3; }
+#find input { width: 22em; max-width: 55vw; border: 1px solid var(--line); border-radius: 4px; padding: 3px 7px;
+  background: var(--bg); color: var(--fg); font: inherit; outline: none; }
+#find input:focus { border-color: var(--link); }
+body.tv #top, body.tv #side, body.tv #help { display: none; }
+#replay { bottom: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; }
+#replay button { padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; color: var(--fg); background: none; font: inherit; cursor: pointer; }
+#replay button:hover { background: var(--hover); border-color: var(--dim); }
+#strip { position: static; width: auto; height: 36px; cursor: pointer; }
+body.tv #replay { display: none; }
+#msg { top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: 30em; text-align: center; }
+[hidden] { display: none !important; }
+@media (max-width: 60em) { #side { top: auto; bottom: 10px; max-height: 35vh; } #top { max-height: 45vh; } #help { display: none; } }
+@media (max-width: 60em) and (pointer: coarse) { #help { display: block; bottom: auto; top: 10px; left: auto; right: 10px; max-width: 12em; } }
+@media (max-width: 40em) { #help { display: none !important; } }
+</style>
+</head>
+<body>
+<canvas id="gl" tabindex="0" aria-label="3D view of the running CI pipelines as a warehouse floor. The same data is in the panels and on the pages of the pipelines."></canvas>
+<div id="top" class="panel">
+  <h1 id="title">CI floor</h1>
+  <div><a href="/">All pipelines</a> · <a href="/waiting.html">Jobs waiting for a runner</a></div>
+  <div id="sum" class="dim">Loading…</div>
+  <div id="news" class="dim"></div>
+  <nav id="views" aria-label="Viewpoints">
+    <a href="#overview">Overview</a><a href="#staged">Staged</a><a href="#waiting">Waiting</a><a href="#running">Running</a><a href="#finished">Finished</a><a href="#board">Board</a><a href="#tour" title="The camera visits what matters most on the floor (T)">Tour</a><button id="drive" type="button" title="Drive a forklift across the floor (F)">Drive</button><button id="again" type="button" title="Step back through the readings this page has seen (, and .)">Replay</button><button id="night" type="button" title="Toggle Night Shift lighting (N)">Night</button><button id="sound" type="button" title="Toggle procedural warehouse sound (M)">Sound</button>
+  </nav>
+  <div id="chips" aria-hidden="true"><span><i style="background: var(--c-staged)"></i>staged</span><span><i style="background: var(--c-waiting)"></i>waiting</span><span><i style="background: var(--c-running)"></i>running</span><span><i style="background: var(--c-slow)"></i>slow</span><span><i style="background: var(--c-failed)"></i>failed</span><span><i style="background: var(--c-finished)"></i>finished</span></div>
+  <details id="legend">
+    <summary>How to read it</summary>
+    <ul>
+      <li>Jobs move from left to right. A box is a job, and its volume is how long the job usually runs.</li>
+      <li><i style="background: var(--c-staged)"></i>Staged: cannot start yet, as jobs it depends on have not finished. Small cubes, as only their number is known.</li>
+      <li><i style="background: var(--c-waiting)"></i>Waiting for a runner, in front of the runners with the tags it needs. It stands on a post that is 1 m high for every 10 minutes it has waited.</li>
+      <li><i style="background: var(--c-running)"></i>Running. The frame is how long the job usually runs and the fill how long it has run so far.</li>
+      <li><i style="background: var(--c-pad)"></i>A painted bay for the most jobs seen running at once on those runners this week. How many runners there are is not known.</li>
+      <li><i style="background: var(--c-slow)"></i>With a beacon: runs over twice as long as usual, so it may be stuck.</li>
+      <li><i style="background: var(--c-failed)"></i>Failed, in the cage of its pipeline. Pale ones are allowed to fail. A burst box failed in its script, a whole one through its runner, and one with an hourglass ran out of time. A grey strap: it fails elsewhere too.</li>
+      <li><i style="background: var(--c-finished)"></i>Finished. <i class="frame" style="position: static; display: inline-block; vertical-align: -2px"></i> The frame is all jobs of the stack.</li>
+    </ul>
+  </details>
+</div>
+<div id="side" class="panel">
+  <details open>
+    <summary>Running pipelines</summary>
+    <table id="pipes"></table>
+  </details>
+  <div id="sel"></div>
+</div>
+<div id="help" class="panel dim" title="All keys (?)">Drag to look · W A S D to move · scroll to zoom · click a box · ? for all keys</div>
+<div id="keys" class="panel" hidden>
+  <kbd>W A S D</kbd><span>move</span><kbd>Q E</kbd><span>down and up</span><kbd>Shift</kbd><span>faster</span>
+  <kbd>T</kbd><span>tour of what matters</span><kbd>R</kbd><span>ride the selected job</span><kbd>F</kbd><span>drive a forklift</span>
+  <kbd>/</kbd><span>find jobs</span><kbd>, .</kbd><span>replay earlier readings</span><kbd>P</kbd><span>save a picture</span>
+  <kbd>N</kbd><span>night</span><kbd>M</kbd><span>sound</span><kbd>Esc</kbd><span>clear</span>
+</div>
+<div id="find" class="panel" hidden><input id="findIn" type="search" placeholder="Find package, stack, tags, slow…" aria-label="Find jobs on the floor"><span id="findN" class="dim"></span></div>
+<div id="replay" class="panel" hidden><button id="play" type="button" title="Play the readings from here to now">▶</button><canvas id="strip" aria-label="Jobs running and waiting in each reading this page has seen"></canvas><span id="when" class="dim"></span><button id="live" type="button" title="Back to the newest reading">Live</button></div>
+<div id="caption" class="panel" hidden><b></b><p></p><p class="dim"></p></div>
+<div id="tip" class="panel" hidden></div>
+<div id="msg" class="panel" hidden></div>
+<noscript><div class="panel" style="top: 40%; left: 10px">This view needs JavaScript. The same data is on <a href="/">the overview</a> and on <a href="/waiting.html">the page of waiting jobs</a>.</div></noscript>
+<script>
+'use strict';
+// The floor of a warehouse, drawn from /floor.json with WebGL 2 and nothing
+// else. Everything is a box: one instanced cube for the solid ones and one
+// instanced set of 12 edges for the frames. Text is drawn on a 2D canvas on top.
+const $ = id => document.getElementById(id);
+const DATA = 'floor.json';
+const REFRESH = 30000;
+
+// ---- Colors. A color says what state a job is in, never whose it is: any two
+// boxes can end up side by side, and that many hues cannot be told apart. The
+// pipeline of a box is shown by selecting it, which dims the others.
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+const THEMES = {
+  light: { sky: '#f6f8fa', floor: '#eceff3', grid: '#d9dee5', lane: '#e5e9ef', pad: '#d3dae3', staged: '#b3bbc5',
+    finished: '#7d8793', post: '#bcc4ce', wire: '#57606a', waiting: '#257de0', running: '#00b894', slow: '#f18a59',
+    failed: '#dc3c3d', allowed: '#e3b5b5', ink: '#1f2328', dim: '#656d76', halo: 'rgba(246, 248, 250, 0.72)' },
+  dark: { sky: '#0d1117', floor: '#12171e', grid: '#222a35', lane: '#182029', pad: '#283241', staged: '#6e7681',
+    finished: '#444c56', post: '#3a4350', wire: '#8b949e', waiting: '#338ced', running: '#00a888', slow: '#f18a59',
+    failed: '#dc3c3d', allowed: '#7a4a4c', ink: '#e6edf3', dim: '#8b949e', halo: 'rgba(13, 17, 23, 0.7)' },
+  night: { sky: '#060910', floor: '#0b1019', grid: '#172131', lane: '#0f1623', pad: '#192334', staged: '#4f5b6b',
+    finished: '#353e4c', post: '#2a3545', wire: '#7c8a9e', waiting: '#338ced', running: '#00b894', slow: '#f18a59',
+    failed: '#dc3c3d', allowed: '#7a4a4c', ink: '#e6edf3', dim: '#8b98a8', halo: 'rgba(6, 9, 16, 0.78)' },
+};
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+let T, C, nightMode = location.search.includes('night') ? 'night' : location.search.includes('auto') ? 'auto' : 'day';
+let night = false;
+function isNightNow() {
+  if (nightMode === 'night') return true;
+  if (nightMode === 'auto') { const hr = new Date().getHours(); return hr >= 19 || hr < 7; }
+  return false;
+}
+function theme() {
+  night = isNightNow();
+  T = THEMES[night ? 'night' : darkQuery.matches ? 'dark' : 'light'];
+  C = {};
+  for (const k in T) if (T[k][0] === '#') {
+    C[k] = hex(T[k]);
+    document.documentElement.style.setProperty('--c-' + k, T[k]);
+  }
+  document.documentElement.classList.toggle('night', night);
+  const btn = $('night');
+  if (btn) {
+    btn.classList.toggle('on', nightMode !== 'day');
+    btn.textContent = nightMode === 'auto' ? 'Night: auto' : 'Night';
+  }
+}
+function toggleNight() {
+  nightMode = nightMode === 'day' ? 'night' : nightMode === 'night' ? 'auto' : 'day';
+  theme();
+  if (data) build(true);
+  need = true;
+}
+theme();
+
+// ---- WebGL
+const canvas = $('gl');
+const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+const VS = `#version 300 es
+layout(location=0) in vec3 a_local;
+layout(location=1) in vec3 a_normal;
+layout(location=2) in vec3 i_pos;
+layout(location=3) in vec3 i_size;
+layout(location=4) in vec3 i_color;
+layout(location=5) in vec2 i_meta;
+uniform mat4 u_vp;
+out vec3 v_local, v_size, v_normal, v_color, v_world;
+out vec2 v_meta;
+void main() {
+  vec3 w = i_pos + (a_local - vec3(.5, 0., .5)) * i_size;
+  v_local = a_local; v_size = i_size; v_normal = a_normal; v_color = i_color; v_world = w; v_meta = i_meta;
+  gl_Position = u_vp * vec4(w, 1.);
+}`;
+// i_meta.x is the pipeline of the box (-1 for none), i_meta.y what it is:
+// 0 a box, 1 the floor, 2 a blinking beacon/lamp, 3 a flap of the board,
+// 4 a contact shadow pad, 5 a 3D sign glyph, 6 a steady lamp or highlight.
+const MAX_LIGHTS = 32;
+const FS = `#version 300 es
+precision highp float;
+in vec3 v_local, v_size, v_normal, v_color, v_world;
+in vec2 v_meta;
+uniform vec3 u_eye, u_fog, u_grid, u_floor;
+uniform float u_fogk, u_sel, u_blink, u_lines, u_night;
+uniform int u_lnum;
+uniform vec4 u_lpos[${MAX_LIGHTS}];
+uniform vec3 u_lcol[${MAX_LIGHTS}];
+uniform sampler2D u_atlas;
+out vec4 o;
+vec3 poolsLight(vec3 wp, float scale) {
+  vec3 add = vec3(0.);
+  for (int i = 0; i < ${MAX_LIGHTS}; i++) {
+    if (i >= u_lnum) break;
+    vec4 lp = u_lpos[i];
+    float d = length(wp.xz - lp.xy) / lp.z;
+    float a = max(0., 1. - d);
+    add += u_lcol[i] * (a * a * lp.w * scale);
+  }
+  return add;
+}
+void main() {
+  vec3 c = v_color;
+  // The character of a flap or 3D sign, which has its ASCII code in place of a pipeline.
+  float code = floor(v_meta.x - 31.5);
+  vec2 guv = v_normal.z < -.5 ? vec2(1. - v_local.x, 1. - v_local.y) : vec2(v_local.x, 1. - v_local.y);
+  float glyph = texture(u_atlas, (vec2(mod(code, 16.), floor(code / 16.)) + guv) / vec2(16., 6.)).r;
+  if (u_sel >= 0. && (v_meta.y < 2.5 || v_meta.y > 5.5) && v_meta.x >= 0. && abs(v_meta.x - u_sel) > .5) c = mix(c, u_floor, .8);
+  if (u_lines < .5) {
+    if (v_meta.y > 5.5) {
+      c *= mix(1., 1.28, u_night);
+    } else if (v_meta.y > 4.5) {
+      vec3 card = mix(vec3(.12, .14, .18), vec3(.06, .08, .12), u_night);
+      c = abs(v_normal.z) > .5 ? mix(card, c * mix(1., 1.28, u_night), glyph) : card * .75;
+    } else if (v_meta.y > 3.5) {
+      vec2 q = abs(v_local.xz - .5) * 2.;
+      float r = length(max(q - .42, 0.) / .58);
+      float sh = (1. - smoothstep(0., 1., r)) * mix(.26, .48, u_night);
+      // Match the shaded top face of the pad/lane/floor underneath so the outer rim vanishes.
+      vec3 base = v_color * (1.04 * mix(1., .82, u_night));
+      c = base * (1. - sh) + poolsLight(v_world, mix(.10, .42, u_night));
+    } else if (v_meta.y > 2.5) {
+      vec3 card = vec3(.075, .085, .1);
+      c = v_normal.z > .5 ? mix(card, c, glyph) * mix(.5, 1., smoothstep(0., .025, abs(v_local.y - .5))) : card * .7;
+    } else if (v_meta.y > 1.5) {
+      c *= u_blink * mix(1., 1.38, u_night);
+    } else if (v_meta.y > .5) {
+      vec2 g = abs(fract(v_world.xz / 5. + .5) - .5) * 5.;
+      float d = min(g.x, g.y), w = max(fwidth(v_world.x), fwidth(v_world.z));
+      c = mix(c, u_grid, (1. - smoothstep(0., max(w, .03) * 1.5, d)) * clamp(1.2 - w / 1.5, 0., 1.));
+      c += poolsLight(v_world, mix(.24, .82, u_night));
+    } else {
+      vec3 n = v_normal;
+      float light = n.y > .5 ? 1.04 : n.y < -.5 ? .46 : n.x > .5 ? .84 : n.x < -.5 ? .74 : n.z > .5 ? .70 : .60;
+      float ao = v_size.y > .1 ? mix(.78, 1., smoothstep(0., .45, v_world.y)) : 1.;
+      float lift = v_size.y > .15 ? mix(.94, 1.03, v_local.y) : 1.;
+      // A dark line along the edges of each face, which fades into an even
+      // shade where a face is too small on screen to show it.
+      vec3 p = v_local * v_size;
+      vec3 w = max(fwidth(p), .008);
+      vec3 e = mix(vec3(.72), vec3(1.), smoothstep(w * .6, w * 1.8, min(p, v_size - p)));
+      e = mix(e, vec3(.93), clamp(w / .1, 0., 1.)) + abs(n);
+      float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+      float shift = mix(1., mix(.82, 1.16, smoothstep(.08, .35, sat)), u_night);
+      c = c * (light * ao * lift * shift * min(1., min(e.x, min(e.y, e.z))))
+        + poolsLight(v_world, mix(.10, .42, u_night) * max(0., 1. - v_world.y / 8.));
+    }
+  }
+  float far = length(v_world - u_eye) * u_fogk;
+  float f = 1. - exp(-far * far);
+  o = vec4(mix(c, u_fog, f), 1.);
+}`;
+function program() {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]]) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {};
+  for (const name of ['vp', 'eye', 'fog', 'grid', 'floor', 'fogk', 'sel', 'blink', 'lines', 'atlas', 'night', 'lnum', 'lpos', 'lcol']) u[name] = gl.getUniformLocation(p, 'u_' + name);
+  return { p, u };
+}
+const STRIDE = 11; // floats of an instance: position, size, color, pipeline, kind
+// The triangles of a unit cube with their normals, and its 12 edges.
+function cubeMesh() {
+  const v = [];
+  const faces = [[0, 1, 2, 1], [0, 1, 2, 0], [1, 2, 0, 1], [1, 2, 0, 0], [2, 0, 1, 1], [2, 0, 1, 0]];
+  for (const [a, b, c, side] of faces) {
+    const n = [0, 0, 0];
+    n[c] = side ? 1 : -1;
+    const quad = side ? [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]] : [[0, 0], [1, 1], [1, 0], [0, 0], [0, 1], [1, 1]];
+    for (const [s, t] of quad) {
+      const p = [0, 0, 0];
+      p[a] = s; p[b] = t; p[c] = side;
+      v.push(...p, ...n);
+    }
+  }
+  return new Float32Array(v);
+}
+function edgeMesh() {
+  const v = [];
+  for (let axis = 0; axis < 3; axis++) for (const s of [0, 1]) for (const t of [0, 1]) for (const end of [0, 1]) {
+    const p = [0, 0, 0];
+    p[axis] = end; p[(axis + 1) % 3] = s; p[(axis + 2) % 3] = t;
+    v.push(...p, 0, 0, 0);
+  }
+  return new Float32Array(v);
+}
+// A set of instances of one mesh: `set` uploads them, `draw` draws them.
+function batch(mesh, mode) {
+  const vao = gl.createVertexArray(), geo = gl.createBuffer(), inst = gl.createBuffer();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, geo);
+  gl.bufferData(gl.ARRAY_BUFFER, mesh, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+  gl.bindBuffer(gl.ARRAY_BUFFER, inst);
+  [[2, 3, 0], [3, 3, 12], [4, 3, 24], [5, 2, 36]].forEach(([loc, n, at]) => {
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, n, gl.FLOAT, false, STRIDE * 4, at);
+    gl.vertexAttribDivisor(loc, 1);
+  });
+  gl.bindVertexArray(null);
+  let count = 0;
+  return {
+    set(list, usage) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, inst);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(list), usage);
+      count = list.length / STRIDE;
+    },
+    draw() {
+      if (!count) return;
+      gl.bindVertexArray(vao);
+      gl.drawArraysInstanced(mode, 0, mesh.length / 6, count);
+    },
+  };
+}
+let prog, solid, moving, frames, movingFrames;
+function box(list, x, y, z, sx, sy, sz, color, pipeline, kind) {
+  list.push(x, y, z, sx, sy, sz, color[0], color[1], color[2], pipeline, kind);
+}
+
+// ---- The board: a split-flap display at the back of the hall that lists the
+// longest-running jobs. A flap is a thin box with a character on its front,
+// from a texture of all characters. When a line changes, each flap turns
+// through the alphabet to its new character, the way such boards do.
+const BOARD = { cols: 46, rows: 11, cw: 0.8, ch: 1.2, rate: 30 };
+const FLAPS = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@.-/#!:+_';
+const board = { cells: [], lamps: [], x: 0, y: 0, z: 0, busy: false };
+for (let i = 0; i < BOARD.cols * BOARD.rows; i++) board.cells.push({ at: 0, to: 0, wait: 0 });
+function atlas() {
+  const cv = document.createElement('canvas'), g = cv.getContext('2d');
+  cv.width = 16 * 64; cv.height = 6 * 96;
+  g.fillStyle = '#000'; g.fillRect(0, 0, cv.width, cv.height);
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.font = 'bold 76px ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace';
+  for (let code = 32; code < 128; code++) g.fillText(String.fromCharCode(code), ((code - 32) % 16 + 0.5) * 64, (Math.floor((code - 32) / 16) + 0.54) * 96);
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+}
+// Sets what the board is to say: `lines` of text, the first of which is the
+// header. Flaps that have to change start one after the other, left to right.
+function boardSay(lines, lamps, instant) {
+  board.lamps = lamps;
+  for (let r = 0; r < BOARD.rows; r++) for (let c = 0; c < BOARD.cols; c++) {
+    const cell = board.cells[r * BOARD.cols + c], to = Math.max(0, FLAPS.indexOf(((lines[r] || '')[c] || ' ').toUpperCase()));
+    if (cell.to === to && cell.at === to) continue;
+    cell.to = to;
+    if (instant || still.matches) cell.at = to;
+    else if (cell.at === Math.floor(cell.at)) cell.wait = c * 0.025 + r * 0.09;
+    board.busy = true;
+  }
+  need = true;
+}
+function boardTurn(dt) {
+  if (!board.busy) return;
+  board.busy = false;
+  const n = FLAPS.length;
+  for (const cell of board.cells) {
+    if (cell.at === cell.to) continue;
+    board.busy = true;
+    if ((cell.wait -= dt) > 0) continue;
+    const left = (cell.to - cell.at + n) % n, by = dt * BOARD.rate;
+    cell.at = by >= left ? cell.to : (cell.at + by) % n;
+  }
+  need = true;
+}
+function boardDraw(M) {
+  const { cols, rows, cw, ch } = BOARD, n = FLAPS.length;
+  const dim = [0.6, 0.62, 0.64], ink = [0.96, 0.93, 0.82];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+    const cell = board.cells[r * cols + c], part = cell.at - Math.floor(cell.at);
+    // A flap that is turning is seen edge-on halfway, and shows the next character from there.
+    const tall = 0.25 + 0.75 * Math.abs(Math.cos(Math.PI * part));
+    const code = FLAPS.charCodeAt((Math.floor(cell.at) + (part >= 0.5)) % n);
+    box(M, board.x + (c - (cols - 1) / 2) * cw, board.y + (rows - 1 - r) * ch + ch * 0.47 * (1 - tall), board.z + 0.3,
+      cw * 0.92, ch * 0.94 * tall, 0.1, r ? ink : dim, code, 3);
+  }
+  for (const r of board.lamps) box(M, board.x - cols * cw / 2 - 0.9, board.y + (rows - 1 - r) * ch + 0.35, board.z + 0.3, 0.5, 0.5, 0.3, C.failed, -1, 2);
+}
+// The lines of the board: the jobs that have run longest, as on the overview.
+function boardLines(jobs) {
+  const cut = (text, n) => text.slice(0, n).padEnd(n), time = secs => {
+    const m = Math.floor(secs / 60);
+    return (m < 60 ? m + 'm' : Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0')).padStart(5);
+  };
+  const lines = [cut('RUNNING LONGEST', 16) + ' ' + cut('STACK', 10) + ' ' + cut('PIPE', 6) + '   RAN USUAL'], lamps = [];
+  jobs.forEach((j, i) => {
+    lines.push(cut(j.name.split(' ')[0], 16) + ' ' + cut(j.s.name || '-', 10) + ' ' + cut(j.p.name.split(' ')[0], 6) + ' ' + time(j.ran) + ' ' + (j.usual ? time(j.usual) : '     '));
+    if (j.slow) lamps.push(i + 1);
+  });
+  if (!jobs.length) lines.push('', cut('', 14) + 'NO JOB IS RUNNING');
+  return [lines, lamps];
+}
+
+// ---- 3D signs: real overhead warehouse signboards and painted tarmac stencils
+// rendered with the WebGL glyph atlas (kind 5) instead of floating 2D overlays.
+function signBoard3d(S, x, y, z, lines, accent, cw, ch, legs) {
+  const maxLen = Math.max(...lines.map(l => l.length));
+  const bw = maxLen * cw + 2.4, bh = lines.length * ch + 1.1;
+  const dark = [0.09, 0.11, 0.14], ink = [0.95, 0.97, 1.0];
+  // Main fascia backing + top cap + state-colored bottom accent bar.
+  box(S, x, y, z, bw, bh, 0.45, dark, -1, 0);
+  box(S, x, y - 0.32, z, bw + 0.2, 0.32, 0.56, accent, -1, 0);
+  box(S, x, y + bh, z, bw + 0.2, 0.22, 0.56, C.wire, -1, 0);
+  // Support legs (full stanchions to floor, or short brackets when crowning the board).
+  const span = Math.max(2.2, bw * 0.36);
+  for (const side of [-1, 1]) {
+    const px = x + side * span;
+    if (legs > 0) {
+      box(S, px, y - legs, z, 0.36, legs, 0.36, C.wire, -1, 0);
+    } else {
+      box(S, px, 0, z, 0.38, y - 0.3, 0.38, C.post, -1, 0);
+      box(S, px, 0, z, 0.85, 0.16, 0.85, C.wire, -1, 0);
+    }
+  }
+  // Crisp double-sided 3D glyph tiles on front/back of the board.
+  lines.forEach((raw, r) => {
+    const text = raw.toUpperCase();
+    const ly = y + 0.55 + (lines.length - 1 - r) * ch;
+    const x0 = x - (text.length * cw) / 2 + cw / 2;
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code <= 32 || code >= 127) continue;
+      box(S, x0 + i * cw, ly, z, cw * 0.96, ch * 0.92, 0.52, ink, code, 5);
+    }
+  });
+}
+// A name plate: a dark board with `text` on both faces, from `x` to the east
+// (or ending there, if `end`), with its foot at `y`. When `text` does not fit
+// in `most` characters, its digital glyphs scroll as a marquee (static under
+// reduced motion). Its board is of pipeline `pi`, so that it dims with it.
+let marquees = [];
+function plate(list, x, y, z, text, cw, ch, pi, most, end, truck) {
+  const overflow = text.length > most;
+  const shown = overflow ? text.slice(0, Math.max(1, most - 2)) + (most > 3 ? '..' : '') : text;
+  const chars = overflow ? most : text.length;
+  const wide = chars * cw + cw * 0.6, x0 = end ? x - wide : x;
+  box(list, x0 + wide / 2, y, z, wide, ch * 1.25, 0.1, [0.09, 0.11, 0.14], pi, 0);
+  if (overflow && !still.matches) {
+    const m = { x0, y, z, text, loop: text + '   -   ', cw, ch, most, pi, truck: truck || null, phase: marquees.length * 3 };
+    marquees.push(m);
+    if (truck) (truck.marquees || (truck.marquees = [])).push(m);
+  } else {
+    for (let i = 0; i < shown.length; i++) {
+      const code = shown.charCodeAt(i);
+      if (code > 32 && code < 127) box(list, x0 + cw * 0.3 + (i + 0.5) * cw, y + ch * 0.12, z, cw * 0.96, ch, 0.14, [0.95, 0.97, 1], code, 5);
+    }
+  }
+  return [x0, x0 + wide];
+}
+function marqueesStep(now) {
+  if (!awake() || still.matches || !marquees.length) return;
+  const tick = Math.floor(now / 230);
+  if (tick === marqueesStep.last) return;
+  const cx = cam.x, cz = cam.z;
+  for (const m of marquees) {
+    const dx = m.x0 + m.most * m.cw * 0.5 - cx, dz = m.z - cz;
+    if (dx * dx + dz * dz < 150 * 150) { marqueesStep.last = tick; need = true; return; }
+  }
+}
+function marqueesDraw(M, now) {
+  const tick = Math.floor(now / 230), cx = cam.x, cz = cam.z;
+  const selPi = selected !== null && scene ? scene.P.findIndex(p => p.id === selected) : -1;
+  const emit = (m, shiftX, dim) => {
+    const mx = m.x0 + shiftX + m.most * m.cw * 0.5, dx = mx - cx, dz = m.z - cz;
+    const near = awake() && !still.matches && (dx * dx + dz * dz < 150 * 150);
+    const L = m.loop.length, period = L + 10;
+    const step = (tick + m.phase) % period;
+    const off = near && step >= 10 ? step - 10 : 0;
+    const col = dim ? [0.42, 0.46, 0.52] : [0.95, 0.97, 1];
+    for (let i = 0; i < m.most; i++) {
+      const code = m.loop.charCodeAt((off + i) % L);
+      if (code > 32 && code < 127) {
+        box(M, m.x0 + shiftX + m.cw * 0.3 + (i + 0.5) * m.cw, m.y + m.ch * 0.12, m.z, m.cw * 0.96, m.ch, 0.14, col, code, 5);
+      }
+    }
+  };
+  for (const m of marquees) {
+    let shiftX = 0;
+    if (m.truck && m.truck.t0 >= 0) {
+      const k = still.matches ? 1 : clamp((now - m.truck.t0) / 4500, 0, 1);
+      shiftX = 170 * (1 - k) ** 3;
+    }
+    emit(m, shiftX, selPi >= 0 && m.pi >= 0 && m.pi !== selPi);
+  }
+  for (const tr of leaving) {
+    if (!tr.marquees) continue;
+    const secs = (now - tr.t0) / 1000, shiftX = still.matches ? 9999 : 2.6 * Math.max(0, secs - 1) ** 2;
+    for (const m of tr.marquees) emit(m, shiftX, false);
+  }
+}
+
+// ---- Cranes: one steel overhead bridge crane per runner pool. Hoists real
+// jobs moving into a bay; hovers poised over the longest waiter during a queue.
+let cranes = [];
+function cranesBuild(S, pools, depth, next, first) {
+  const prev = new Map(cranes.map(c => [c.tags, c]));
+  cranes = [];
+  pools.forEach((q, qi) => {
+    if (!q.bays && !q.waiting) return;
+    const zLo = q.z0 - 0.34, zHi = q.z0 + q.wz + 0.34, zMid = (zLo + zHi) / 2;
+    let xMin = -LANE - 5, maxH = 3.2;
+    for (const j of q.w) {
+      const it = next.get('j' + j.id);
+      if (!it) continue;
+      xMin = Math.min(xMin, it.to[0] - it.to[3] / 2 - 1.2);
+      maxH = Math.max(maxH, it.to[1] + it.to[6] + it.to[4]);
+    }
+    if (q.aw.length) xMin = Math.min(xMin, -LANE - depth - 0.6);
+    for (const j of q.r) {
+      const it = next.get('j' + j.id);
+      if (!it) continue;
+      maxH = Math.max(maxH, it.to[1] + Math.max(it.to[4], it.cage || 0) + (it.beacon ? 1.3 : 0));
+    }
+    const xMax = Math.max(1, q.cols) * BAY + 0.4;
+    const h = clamp(Math.ceil(maxH + 2.2), 6.8, 17.5);
+    // Static runway rails, end-ties, and spaced stanchions with footplates.
+    const spanX = xMax - xMin, spanZ = zHi - zLo, xMid = (xMin + xMax) / 2;
+    for (const z of [zLo, zHi]) box(S, xMid, h, z, spanX, 0.28, 0.2, C.post, -1, 0);
+    for (const x of [xMin + 0.1, xMax - 0.1]) box(S, x, h + 0.04, zMid, 0.16, 0.2, spanZ, C.post, -1, 0);
+    const posts = [xMin + 0.15, xMax - 0.15];
+    const baysSpan = xMax - xMin;
+    const segs = Math.max(2, Math.round(baysSpan / 16));
+    for (let i = 1; i < segs; i++) posts.push(xMin + baysSpan * i / segs);
+    for (const x of posts) for (const z of [zLo, zHi]) {
+      box(S, x, 0, z, 0.22, h, 0.22, C.post, -1, 0);
+      box(S, x, 0, z, 0.52, 0.12, 0.52, C.wire, -1, 0);
+    }
+    // Hanging 3D pool nameplate mounted cleanly below the south crane runway rail (scrolls if wider than the rail).
+    const tagText = q.tags === null ? 'tags not listed' : q.tags || 'no tags';
+    const maxChars = clamp(Math.floor((xMax - (-LANE + 0.4)) / 0.54), 12, 30);
+    const [px0, px1] = plate(S, -LANE + 0.2, h - 1.18, zHi, tagText, 0.54, 0.82, -1, maxChars, false);
+    for (const bx of [px0 + 0.5, px1 - 0.5]) box(S, bx, h - 0.16, zHi, 0.1, 0.2, 0.1, C.wire, -1, 0);
+    // Queue up to 6 jobs that actually entered a bay on this reading (not layout z-shifts).
+    const moved = [];
+    if (!first) for (const j of q.r) {
+      const it = next.get('j' + j.id);
+      if (!it || it.t0 < 0) continue;
+      const was = items.get(it.key);
+      if (was && was.kind === 'run') continue;
+      if (Math.hypot(it.to[0] - it.from[0], it.to[2] - it.from[2]) < 0.6) continue;
+      moved.push(it);
+    }
+    moved.sort((a, b) => b.to[3] - a.to[3] || a.from[0] - b.from[0]);
+    const queue = moved.slice(0, 6);
+    // Poised over longest waiter only when jobs wait and none got a runner in this reading (or on first load).
+    let mode = 'park', tx = clamp(-LANE / 2, xMin + 0.8, xMax - 0.8), tz = zMid, thook = h - 1.3, tgrip = 0.65;
+    if (q.w.length && (first || !moved.length)) {
+      const wIt = next.get('j' + q.w[0].id);
+      if (wIt) {
+        mode = 'poised';
+        tx = clamp(wIt.to[0], xMin + 0.8, xMax - 0.8);
+        tz = clamp(wIt.to[2], zLo + 0.7, zHi - 0.7);
+        thook = clamp(wIt.to[1] + wIt.to[6] + wIt.to[4] + 0.9, 1.4, h - 1.1);
+        tgrip = wIt.to[3] + 0.28;
+      }
+    }
+    const old = prev.get(q.tags);
+    const c = {
+      tags: q.tags, xMin, xMax, zLo, zHi, h, phase: qi * 1.7,
+      x: old ? clamp(old.x, xMin + 0.5, xMax - 0.5) : tx,
+      z: old ? clamp(old.z, zLo + 0.6, zHi - 0.6) : tz,
+      hookY: old ? clamp(old.hookY, 1.2, h - 0.7) : thook,
+      grip: old ? old.grip : tgrip,
+      mode, tx, tz, thook, tgrip, queue, carry: queue[0] || null, clamped: false, bob: 0,
+    };
+    queue.forEach((it, idx) => {
+      const fromTop = it.from[1] + it.from[6] + it.from[4];
+      const toTop = it.to[1] + it.to[4];
+      it.crane = c;
+      it.craneDur = 850;
+      it.t0 = it.t0 + idx * 950;
+      it.liftY = clamp(Math.max(fromTop, toTop) + 1.8, 3.2, h - 1.15 - it.to[4]);
+    });
+    if (c.carry) {
+      const it = c.carry;
+      c.x = clamp(it.from[0], xMin + 0.5, xMax - 0.5);
+      c.z = clamp(it.from[2], zLo + 0.6, zHi - 0.6);
+      c.hookY = clamp(it.from[1] + it.from[6] + it.from[4] + 0.1, 1.2, h - 0.7);
+      c.grip = it.from[3];
+    }
+    cranes.push(c);
+  });
+}
+function craneMotion(it, k) {
+  // Three-phase hoist: lift vertically, glide horizontally under the bridge, set down cleanly.
+  const f = it.from, t = it.to, topY = it.liftY;
+  const fY = f[1] + f[6], tY = t[1] + t[6];
+  if (k < 0.28) {
+    const e = ease(k / 0.28);
+    it.now[0] = f[0]; it.now[2] = f[2];
+    it.now[1] = fY + (topY - fY) * e;
+    it.now[6] = f[6] * (1 - e);
+    if (it.now[6] > 0) it.now[1] -= it.now[6];
+  } else if (k < 0.76) {
+    const e = ease((k - 0.28) / 0.48);
+    it.now[0] = f[0] + (t[0] - f[0]) * e;
+    it.now[2] = f[2] + (t[2] - f[2]) * e;
+    it.now[1] = topY;
+    it.now[6] = 0;
+  } else {
+    const e = ease((k - 0.76) / 0.24);
+    it.now[0] = t[0]; it.now[2] = t[2];
+    it.now[1] = topY + (tY - topY) * e;
+    it.now[6] = 0;
+  }
+  const es = ease(k);
+  for (let i = 3; i < 6; i++) it.now[i] = f[i] + (t[i] - f[i]) * es;
+}
+function cranesStep(dt, now) {
+  const a = still.matches ? 1 : 1 - Math.exp(-5.5 * dt);
+  for (const c of cranes) {
+    while (c.queue.length && (c.queue[0].t0 < 0 || !items.has(c.queue[0].key))) c.queue.shift();
+    const it = c.carry = c.queue[0] || null;
+    if (it) {
+      if (now >= it.t0) {
+        c.x = clamp(it.now[0], c.xMin + 0.5, c.xMax - 0.5);
+        c.z = clamp(it.now[2], c.zLo + 0.6, c.zHi - 0.6);
+        c.hookY = clamp(it.now[1] + it.now[6] + it.now[4] + 0.08, 1.0, c.h - 0.6);
+        c.grip = it.now[3];
+        c.clamped = true;
+      } else {
+        // Slew swiftly back over the next queued crate before its hoist window starts.
+        const nx = clamp(it.from[0], c.xMin + 0.5, c.xMax - 0.5);
+        const nz = clamp(it.from[2], c.zLo + 0.6, c.zHi - 0.6);
+        const nh = clamp(it.from[1] + it.from[6] + it.from[4] + 0.4, 1.2, c.h - 0.7);
+        c.x += (nx - c.x) * a; c.z += (nz - c.z) * a; c.hookY += (nh - c.hookY) * a; c.grip += (it.from[3] - c.grip) * a;
+        c.clamped = false;
+      }
+      c.bob = 0;
+      need = true;
+      continue;
+    }
+    c.clamped = false;
+    const dx = c.tx - c.x, dz = c.tz - c.z, dh = c.thook - c.hookY, dg = c.tgrip - c.grip;
+    if (Math.abs(dx) + Math.abs(dz) + Math.abs(dh) + Math.abs(dg) > 0.02) {
+      c.x += dx * a; c.z += dz * a; c.hookY += dh * a; c.grip += dg * a;
+      need = true;
+    } else {
+      c.x = c.tx; c.z = c.tz; c.hookY = c.thook; c.grip = c.tgrip;
+    }
+    if (awake() && c.mode === 'poised' && !still.matches && cam.y < 140) {
+      c.bob = Math.sin(now * 0.0028 + c.phase) * 0.14;
+      need = true;
+    } else {
+      c.bob = 0;
+    }
+  }
+}
+function cranesDraw(M) {
+  for (const c of cranes) {
+    const zMid = (c.zLo + c.zHi) / 2, span = c.zHi - c.zLo + 0.4;
+    // Double-girder bridge + rail end-trucks.
+    for (const dx of [-0.26, 0.26]) box(M, c.x + dx, c.h + 0.3, zMid, 0.16, 0.34, span, C.wire, -1, 0);
+    for (const z of [c.zLo, c.zHi]) box(M, c.x, c.h + 0.24, z, 1.16, 0.22, 0.32, C.wire, -1, 0);
+    // Rolling trolley carriage + cable drum + subtle state lamp (green carrying, blue poised).
+    box(M, c.x, c.h + 0.1, c.z, 0.78, 0.34, 0.86, C.wire, -1, 0);
+    box(M, c.x, c.h + 0.44, c.z, 0.42, 0.18, 0.44, C.post, -1, 0);
+    if (c.clamped || c.mode === 'poised') {
+      box(M, c.x, c.h + 0.62, c.z, 0.2, 0.16, 0.2, c.clamped ? C.running : C.waiting, -1, 6);
+    }
+    // Twin hoist cables, spreader bar, and grapple pincers.
+    const hy = clamp(c.hookY + c.bob, 0.9, c.h - 0.55);
+    const len = Math.max(0.1, c.h + 0.1 - hy);
+    for (const dz of [-0.15, 0.15]) box(M, c.x, hy, c.z + dz, 0.055, len, 0.055, C.post, -1, 0);
+    const sw = clamp(c.grip + 0.24, 0.62, 2.95);
+    box(M, c.x, hy - 0.06, c.z, 0.24, 0.14, sw, C.wire, -1, 0);
+    const jaw = clamp(c.grip / 2 + (c.clamped ? 0.04 : 0.14), 0.28, 1.46);
+    for (const side of [-1, 1]) box(M, c.x, hy - 0.38, c.z + side * jaw, 0.18, 0.36, 0.09, C.wire, -1, 0);
+  }
+}
+
+// ---- Robots: one runner robot per bay. Outlines on idle peak bays ("worked
+// here this week"), solid & working on active bays, head-scratching on slow
+// ones. ARM pools get two long arms; x86_64 ride on tracks; v4/huge wear a spoiler.
+let robots = [];
+function robotsBuild(W, pools, next) {
+  robots = [];
+  for (const q of pools) {
+    if (!q.bays) continue;
+    const tags = q.tags || '';
+    const arm = /aarch64|arm/i.test(tags);
+    const spoiler = /v4|huge/i.test(tags);
+    const gpu = /gpu|cuda|rocm/i.test(tags);
+    const byBay = new Map();
+    for (const j of q.r) byBay.set(j.bay, { pi: j.pi, slow: !!j.slow, ran: j.ran, item: next.get('j' + j.id) });
+    for (const a of q.anon) if (!byBay.has(a.bay)) byBay.set(a.bay, { pi: a.pi, slow: false, ran: 300, item: null });
+    const at = b => [Math.floor(b / q.rows) * BAY + BAY / 2, q.z0 + (b % q.rows) * BAY + BAY / 2];
+    for (let b = 0; b < q.bays; b++) {
+      const [bx, bz] = at(b), j = byBay.get(b);
+      const ashamed = smokes.some(sm => Math.abs(sm.x - bx) < 1.6 && Math.abs(sm.z - bz) < 1.6);
+      if (!j && !ashamed) {
+        // Slumped outline robot on an unused peak bay: never claims a live idle runner.
+        const rx = bx - 0.96;
+        box(W, rx, 0.05, bz, 0.4, 0.22, 0.44, C.wire, -1, 0);
+        box(W, rx + 0.06, 0.27, bz, 0.34, 0.32, 0.38, C.wire, -1, 0);
+        box(W, rx + 0.2, 0.52, bz, 0.24, 0.2, 0.26, C.wire, -1, 0);
+        if (arm) for (const s of [-1, 1]) box(W, rx + 0.14, 0.12, bz + s * 0.26, 0.1, 0.44, 0.1, C.wire, -1, 0);
+        if (spoiler) box(W, rx - 0.24, 0.56, bz, 0.12, 0.06, 0.62, C.wire, -1, 0);
+        continue;
+      }
+      const s = j && j.item ? j.item.to[3] : 0.6;
+      const rx = bx - clamp(s / 2 + 0.52, 0.88, 1.54);
+      const reach = clamp((bx - s / 2) - rx, 0.28, 0.68);
+      robots.push({ x: rx, z: bz, reach, pi: j ? j.pi : -1, arm, spoiler, gpu, slow: !!(j && j.slow), ashamed, fast: !!(j && j.ran < 180), phase: (bx * 1.7 + bz * 2.3) % 6.283 });
+    }
+  }
+}
+function robotsStep() {
+  if (!awake() || still.matches || !robots.length || cam.y >= 65) return;
+  const cx = cam.x, cz = cam.z;
+  for (const r of robots) {
+    const dx = r.x - cx, dz = r.z - cz;
+    if (dx * dx + dz * dz < 8100) { need = true; return; }
+  }
+}
+function robotsDraw(M, now) {
+  const cx = cam.x, cz = cam.z, t = now / 1000, live = awake() && !still.matches;
+  for (const r of robots) {
+    const dx = r.x - cx, dz = r.z - cz, d2 = dx * dx + dz * dz;
+    const anim = live && d2 < 8100;
+    const freq = r.slow ? 3.2 : r.fast ? 7.8 : 4.4;
+    const w = anim ? Math.sin(t * freq + r.phase) : 0;
+    const w2 = anim ? Math.sin(t * freq + r.phase + Math.PI) : 0;
+    const bob = anim && !r.slow ? Math.abs(w) * 0.035 : 0;
+    const pi = r.pi;
+    if (d2 < 4900) box(M, r.x, 0.0505, r.z, 0.68, 0.006, 0.7, C.pad, -1, 4);
+    if (r.arm) {
+      // ARM runner: nimble legs + slim upright chassis.
+      for (const s of [-1, 1]) box(M, r.x, 0.05, r.z + s * 0.13, 0.16, 0.28, 0.13, C.wire, pi, 0);
+      box(M, r.x, 0.33 + bob, r.z, 0.28, 0.44, 0.34, C.post, pi, 0);
+    } else {
+      // x86_64 runner: chunky torso on twin tank tracks.
+      for (const s of [-1, 1]) box(M, r.x, 0.05, r.z + s * 0.22, 0.56, 0.18, 0.13, C.wire, pi, 0);
+      box(M, r.x, 0.12, r.z, 0.42, 0.14, 0.36, C.post, pi, 0);
+      box(M, r.x, 0.25 + bob, r.z, 0.4, 0.38, 0.44, C.post, pi, 0);
+    }
+    const hy = (r.arm ? 0.78 : 0.64) + bob - (r.ashamed ? 0.14 : 0), hx = r.x + (r.ashamed ? 0.12 : r.slow ? -0.04 : 0);
+    const hz = r.z + (r.ashamed ? w * 0.04 : 0);
+    box(M, hx, hy, hz, 0.28, 0.24, 0.3, C.wire, pi, 0);
+    box(M, hx + 0.13, hy + (r.ashamed ? 0.03 : 0.07), hz, 0.06, 0.08, 0.22, r.ashamed ? C.failed : r.slow ? C.slow : C.running, pi, 6);
+    if (r.gpu) for (const dzf of [-0.09, 0, 0.09]) box(M, hx, hy + 0.24, hz + dzf, 0.22, 0.08, 0.03, C.post, pi, 0);
+    if (r.spoiler) {
+      for (const s of [-1, 1]) box(M, r.x - 0.24, hy - 0.14, r.z + s * 0.16, 0.07, 0.24, 0.07, C.wire, pi, 0);
+      box(M, r.x - 0.3, hy + 0.08, r.z, 0.14, 0.06, 0.68, C.wire, pi, 0);
+    }
+    if (r.ashamed) {
+      // Runner failure happened in this bay: arms drooped, head hung in shame.
+      for (const s of [-1, 1]) box(M, r.x + 0.06, 0.22, r.z + s * 0.26, 0.1, 0.38, 0.1, C.wire, pi, 0);
+    } else if (r.slow) {
+      // Stopped hammering; scratching its head under the blinking beacon.
+      box(M, r.x + 0.02, hy - 0.28, r.z - 0.26, 0.1, 0.3, 0.1, C.wire, pi, 0);
+      const ext = r.arm ? 0.12 : 0;
+      box(M, r.x - 0.02, hy - 0.1, r.z + 0.26, 0.1, 0.36 + ext, 0.1, C.wire, pi, 0);
+      box(M, hx + 0.02 + w * 0.05, hy + 0.25 + ext * 0.5, r.z + 0.11 + w * 0.04, 0.1, 0.09, 0.28, C.wire, pi, 0);
+    } else if (r.arm) {
+      // Two long articulated arms arcing out from the shoulders to work the crate.
+      const arms = [[-1, w], [1, w2]];
+      for (const [s, a] of arms) {
+        const elbowX = r.x + r.reach * 0.42, elbowY = 0.76 + bob + a * 0.14;
+        const tipX = r.x + r.reach * 0.92, tipY = 0.56 + bob + a * 0.12;
+        box(M, r.x + r.reach * 0.2, 0.66 + bob + a * 0.06, r.z + s * 0.26, r.reach * 0.48, 0.09, 0.09, C.wire, pi, 0);
+        box(M, elbowX, Math.min(elbowY, tipY), r.z + s * 0.3, 0.09, Math.abs(elbowY - tipY) + 0.14, 0.09, C.post, pi, 0);
+        box(M, (elbowX + tipX) * 0.5, tipY, r.z + s * 0.24, r.reach * 0.54, 0.09, 0.09, C.wire, pi, 0);
+      }
+    } else {
+      // Boxy x86_64: stabilizer arm on left, hammering piston arm on right.
+      const armLen = Math.min(0.42, r.reach * 0.95);
+      box(M, r.x + armLen * 0.5, 0.44 + bob, r.z - 0.27, armLen, 0.1, 0.1, C.wire, pi, 0);
+      const lift = Math.max(0, w) * 0.22;
+      box(M, r.x + armLen * 0.55, 0.46 + bob + lift * 0.5, r.z + 0.27, armLen, 0.1, 0.1, C.wire, pi, 0);
+      box(M, r.x + armLen * 0.95, 0.38 + bob + lift, r.z + 0.27, 0.14, 0.22, 0.14, C.wire, pi, 0);
+    }
+  }
+}
+
+// ---- Camera. Yaw 0 looks along +x, the way the jobs move, with +z to the right.
+const FOV = 55 * Math.PI / 180, NEAR = 0.5, FAR = 6000;
+const cam = { x: 0, y: 60, z: 120, yaw: -Math.PI / 2, pitch: -0.6 };
+let vp = new Float32Array(16), basis = null, need = true, fly = null;
+function axes() {
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  return { f: [cp * cy, sp, cp * sy], s: [-sy, 0, cy], u: [-sp * cy, cp, -sp * sy] };
+}
+function matrices() {
+  const aspect = canvas.width / canvas.height, t = 1 / Math.tan(FOV / 2);
+  const { f, s, u } = basis = axes();
+  const e = [cam.x, cam.y, cam.z], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const view = [s[0], u[0], -f[0], 0, s[1], u[1], -f[1], 0, s[2], u[2], -f[2], 0, -dot(s, e), -dot(u, e), dot(f, e), 1];
+  const proj = [t / aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, (FAR + NEAR) / (NEAR - FAR), -1, 0, 0, 2 * FAR * NEAR / (NEAR - FAR), 0];
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    let sum = 0;
+    for (let k = 0; k < 4; k++) sum += proj[k * 4 + r] * view[c * 4 + k];
+    vp[c * 4 + r] = sum;
+  }
+}
+// The ray through a pixel of the view, for picking.
+function ray(px, py) {
+  const { f, s, u } = basis, th = Math.tan(FOV / 2), w = canvas.clientWidth, h = canvas.clientHeight;
+  const nx = (px / w * 2 - 1) * th * w / h, ny = (1 - py / h * 2) * th;
+  const d = [f[0] + s[0] * nx + u[0] * ny, f[1] + s[1] * nx + u[1] * ny, f[2] + s[2] * nx + u[2] * ny];
+  const len = Math.hypot(...d);
+  return d.map(v => v / len);
+}
+// Where a ray from the camera enters the box [lo, hi], or Infinity.
+function hit(d, lo, hi) {
+  const o = [cam.x, cam.y, cam.z];
+  let t0 = 0, t1 = Infinity;
+  for (let i = 0; i < 3; i++) {
+    const inv = 1 / d[i];
+    let a = (lo[i] - o[i]) * inv, b = (hi[i] - o[i]) * inv;
+    if (a > b) [a, b] = [b, a];
+    t0 = Math.max(t0, a); t1 = Math.min(t1, b);
+    if (t0 > t1) return Infinity;
+  }
+  return t0;
+}
+function lookFrom(eye, target) {
+  const d = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
+  return { x: eye[0], y: eye[1], z: eye[2], yaw: Math.atan2(d[2], d[0]), pitch: Math.atan2(d[1], Math.hypot(d[0], d[2])) };
+}
+// The view from the long side in which the floor from `west` to `east` and
+// `half` to either side just fits between the panels.
+function fit(west, east, half) {
+  const w = canvas.clientWidth, h = Math.max(1, canvas.clientHeight), th = Math.tan(FOV / 2), wide = w > 1100;
+  const pitch = 0.95, cp = Math.cos(pitch), sp = Math.sin(pitch), cx = (west + east) / 2;
+  // Where the floor is on screen from `d` away when looking at z = `zc`: its
+  // furthest point to a side, and its lowest and highest, as parts of the view from -1 to 1.
+  const seen = (d, zc) => {
+    let side = 0, lo = Infinity, hi = -Infinity;
+    for (const x of [west, east]) for (const z of [-half, half]) for (const y of [0, 6]) {
+      const ez = z - zc - d * cp, ey = y - d * sp, depth = -ez * cp - ey * sp, sy = (ey * cp - ez * sp) / (depth * th);
+      side = Math.max(side, Math.abs(x - cx) / (depth * th * w / h));
+      lo = Math.min(lo, sy); hi = Math.max(hi, sy);
+    }
+    return { side, lo, hi };
+  };
+  // The nearest view in which it is within `across` of the width and between `bottom` and `top`.
+  const nearest = (across, bottom, top) => {
+    let near = 10, far = 5000, zc = 0;
+    for (let i = 0; i < 30; i++) {
+      const d = (near + far) / 2;
+      // Looking further north moves the floor down on the screen: until it is in the middle of its part.
+      let a = -d, b = d;
+      for (let k = 0; k < 24; k++) {
+        const { lo, hi } = seen(d, (a + b) / 2);
+        lo + hi > bottom + top ? b = (a + b) / 2 : a = (a + b) / 2;
+      }
+      const v = seen(d, (a + b) / 2);
+      if (v.side < across && v.lo > bottom && v.hi < top) { far = d; zc = (a + b) / 2; } else near = d;
+    }
+    return { d: far, zc };
+  };
+  // Either between the two panels, or below them over the whole width: whichever is nearer.
+  const left = wide ? $('top').offsetWidth + 20 : 0, right = wide ? $('side').offsetWidth + 20 : 0;
+  const under = wide ? Math.max($('top').offsetHeight, $('side').offsetHeight) + 20 : 0;
+  const between = nearest(1 - (left + right) / w - 0.04, -0.86, 0.86), below = nearest(0.94, -0.84, 1 - 2 * under / h - 0.02);
+  const best = wide && below.d < between.d ? below : between;
+  const shift = best === between ? (right - left) / w * best.d * th * w / h : 0;
+  return { x: cx + shift, y: best.d * sp, z: best.zc + best.d * cp, yaw: -Math.PI / 2, pitch: -pitch };
+}
+function goTo(view, jump) {
+  if (!view) return;
+  if (jump || still.matches) {
+    Object.assign(cam, view);
+    fly = null;
+  } else {
+    const turn = Math.atan2(Math.sin(view.yaw - cam.yaw), Math.cos(view.yaw - cam.yaw));
+    fly = { from: { ...cam }, to: { ...view, yaw: cam.yaw + turn }, t: 0 };
+  }
+  need = true;
+}
+
+// ---- Layout: where everything stands. All lengths are in meters.
+const CUBE = 0.3, PITCH = 0.35;      // a job of which only the number is known
+const RACK_W = 16, RACK_H = 6;       // such cubes across and up: 96 a slice
+const ROW = RACK_W * PITCH + 2.6;    // the width of the row of a pipeline
+const BAY = 3.2, POOL_GAP = 3.2, LANE = 4, APRON = 16;
+const POST = 1 / 600, POST_MAX = 12; // meters of post per second waited
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+// The side of the box of a job that runs for `secs`: its volume is the time.
+const side = secs => secs > 0 ? clamp(0.45 * Math.cbrt(secs / 60), 0.45, 2.6) : 0.6;
+const ease = t => t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) * (1 - t);
+
+let data = null, scene = null, selected = null, picked = null, hovered = null;
+let items = new Map();         // the boxes of single jobs, which move between two readings
+const bayOf = new Map();       // the bay of a running job, so that it stays where it is
+
+function build(first) {
+  marquees = [];
+  const S = [], W = [], labels = [], picks = [], failCages = [], next = new Map(), views = {}, trucks = [];
+  sparksBeginBuild();
+  const P = data.pipelines, exits = new Map(), entries = new Map();
+  let cubes = 0;
+  for (const p of P) for (const s of p.stacks) cubes += s.total;
+  const per = Math.max(1, Math.ceil(cubes / 150000)); // jobs to a small cube, if there are very many
+  const pools = data.pools.map(q => ({ ...q, r: [], w: [], ar: [], aw: [] }));
+  const unlisted = { tags: null, peak: 0, wait: null, r: [], w: [], ar: [], aw: [] };
+  const total = { running: 0, pending: 0, oldest: Infinity, newest: 0 };
+  P.forEach((p, pi) => {
+    p.sum = { total: 0, done: 0, running: 0, pending: 0, failed: 0, allowed: 0 };
+    total.oldest = Math.min(total.oldest, p.at); total.newest = Math.max(total.newest, p.at);
+    for (const s of p.stacks) {
+      p.sum.total += s.total; p.sum.done += s.done; p.sum.running += s.running; p.sum.pending += s.pending;
+      for (const f of s.fail) f[3] ? p.sum.allowed++ : p.sum.failed++;
+      for (const r of s.run) (pools[r[3]] || unlisted).r.push({ id: r[0], name: r[1], t: r[2], usual: r[4], slow: r[5], pi, p, s });
+      for (const w of s.wait) (pools[w[3]] || unlisted).w.push({ id: w[0], name: w[1], t: w[2], usual: w[4], pi, p, s });
+      if (s.running > s.run.length) unlisted.ar.push({ pi, n: s.running - s.run.length });
+      if (s.pending > s.wait.length) unlisted.aw.push({ pi, n: s.pending - s.wait.length });
+    }
+    total.running += p.sum.running; total.pending += p.sum.pending;
+  });
+  if (unlisted.r.length || unlisted.w.length || unlisted.ar.length || unlisted.aw.length) pools.push(unlisted);
+
+  const item = (key, kind, job, v, color, more) => {
+    next.set(key, { key, kind, job, pi: job.pi, to: v, color, ...more });
+  };
+
+  // The pools, one below the other: bays to the right of x = 0, waiting jobs to the left.
+  let zc = 0, cols = 1;
+  for (const q of pools) {
+    q.r.sort((a, b) => a.t - b.t || a.id - b.id);
+    const used = new Set();
+    for (const j of q.r) {
+      const b = bayOf.get(j.id);
+      j.bay = b !== undefined && !used.has(b) ? b : -1;
+      if (j.bay >= 0) used.add(b);
+    }
+    let free = 0;
+    const take = () => { while (used.has(free)) free++; used.add(free); return free; };
+    for (const j of q.r) if (j.bay < 0) j.bay = take();
+    q.anon = [];
+    for (const a of q.ar) for (let i = 0; i < a.n; i++) q.anon.push({ bay: take(), pi: a.pi });
+    q.bays = q.peak;
+    for (const b of used) q.bays = Math.max(q.bays, b + 1);
+    q.rows = clamp(Math.round(Math.sqrt(q.bays / 8)), 1, 6);
+    q.cols = Math.ceil(q.bays / q.rows);
+    q.wz = q.rows * BAY;
+    q.z0 = zc;
+    zc += q.wz + POOL_GAP;
+    cols = Math.max(cols, q.cols);
+  }
+  const poolSpan = Math.max(0, zc - POOL_GAP);
+  for (const q of pools) q.z0 -= poolSpan / 2;
+  bayOf.clear();
+
+  let depth = 8;
+  for (const q of pools) {
+    for (const j of q.w) j.waited = j.t > 0 ? Math.max(0, j.p.at - j.t) : 0;
+    q.w.sort((a, b) => b.waited - a.waited || a.id - b.id);
+    // Packed in columns away from the bays, the longest wait nearest to them.
+    let east = -LANE, z = 0, wide = 0;
+    const place = s => {
+      if (z > 0 && z + s > q.wz) { east -= wide + 0.35; z = 0; wide = 0; }
+      const at = [east - s / 2, q.z0 + z + s / 2];
+      z += s + 0.35; wide = Math.max(wide, s);
+      return at;
+    };
+    for (const j of q.w) {
+      const s = side(j.usual), [x, zz] = place(s);
+      item('j' + j.id, 'wait', j, [x, 0, zz, s, s, s, Math.min(POST_MAX, j.waited * POST)], C.waiting, { tags: q.tags });
+    }
+    for (const a of q.aw) for (let i = 0; i < a.n; i++) {
+      const [x, zz] = place(0.6);
+      box(S, x, 0, zz, 0.6, 0.6, 0.6, C.waiting, a.pi, 0);
+    }
+    q.waiting = q.w.length + q.aw.reduce((n, a) => n + a.n, 0);
+    q.longest = q.w.length ? q.w[0].waited : 0;
+    q.deep = -east + wide - LANE;
+    depth = Math.max(depth, q.deep);
+  }
+  const xStaged = -(LANE + depth + APRON), xDone = cols * BAY + APRON;
+
+  let running = 0;
+  for (const q of pools) {
+    box(S, -LANE - depth / 2 - 0.5, 0, q.z0 + q.wz / 2, depth + 1, 0.03, q.wz, C.lane, -1, 0);
+    // The tide line: a frame over the waiting jobs at the height of the usual
+    // wait for these runners. A box above it has waited longer than usual.
+    if (q.wait != null && q.waiting) {
+      const h = Math.min(POST_MAX, q.wait * POST), x = -LANE - q.deep / 2, z = q.z0 + q.wz / 2;
+      box(W, x, h, z, q.deep + 0.7, 0, q.wz + 0.3, C.waiting, -1, 0);
+      for (const dx of [-1, 1]) for (const dz of [-1, 1]) box(S, x + dx * (q.deep + 0.7) / 2, 0, z + dz * (q.wz + 0.3) / 2, 0.07, h, 0.07, C.post, -1, 0);
+    }
+    const at = b => [Math.floor(b / q.rows) * BAY + BAY / 2, q.z0 + (b % q.rows) * BAY + BAY / 2];
+    for (let b = 0; b < q.bays; b++) {
+      const [x, z] = at(b);
+      box(S, x, 0, z, BAY - 0.4, 0.05, BAY - 0.4, C.pad, -1, 0);
+    }
+    for (const j of q.r) {
+      const [x, z] = at(j.bay), ran = Math.max(0, j.p.at - j.t);
+      bayOf.set(j.id, j.bay);
+      j.ran = ran;
+      // Of a job that was not seen before only the time so far is known, and is its volume.
+      const s = side(j.usual || ran), h = j.usual ? s * clamp(ran / j.usual, 0.04, 3) : s;
+      item('j' + j.id, 'run', j, [x, 0.05, z, s, h, s, 0], j.slow ? C.slow : C.running,
+        { tags: q.tags, cage: j.usual ? s : 0, beacon: !!j.slow });
+    }
+    for (const a of q.anon) {
+      const [x, z] = at(a.bay);
+      box(S, x, 0.05, z, 0.6, 0.6, 0.6, C.running, a.pi, 0);
+    }
+    running += q.r.length + q.anon.length;
+    // The sign of the runners is only their tags: what the boxes, posts and
+    // bays show is not said again, but for one who points at their floor.
+    const lines = [];
+    if (q.waiting) lines.push(q.waiting + ' jobs wait for a runner' + (q.longest ? ', the longest for ' + dur(q.longest) : ''));
+    if (q.wait != null) {
+      const over = q.w.filter(j => j.waited > q.wait).length;
+      lines.push('Jobs usually wait ' + dur(q.wait) + ' for these runners' + (q.waiting ? ': the blue frame is at that height' + (over ? ', and ' + over + ' are above it' : '') : ''));
+    }
+    lines.push((q.r.length + q.anon.length) + ' jobs run' + (q.peak ? ', and at most ' + q.peak + ' did at once this week' : ''));
+    const tags = q.tags === null ? 'tags not listed' : q.tags || 'no tags';
+    picks.push({ lo: [-LANE - q.deep - 0.5, -0.5, q.z0], hi: [Math.max(1, q.cols) * BAY, 0.06, q.z0 + q.wz], pi: -1,
+      info: { p: { name: 'Runners with these tags' }, title: tags, lines } });
+  }
+
+  // The pipelines, one row each: staged jobs on the left and finished ones on the right.
+  const rowSpan = P.length * ROW;
+  let west = xStaged - 8, east = xDone + 8;
+  P.forEach((p, pi) => {
+    const z = (pi - (P.length - 1) / 2) * ROW, z0 = z - RACK_W * PITCH / 2, south = z0 + RACK_W * PITCH + 0.12;
+    p.z = z;
+    const stack = (n, x, dir, color) => {
+      for (let k = 0; k < n; k++) {
+        const r = k % (RACK_W * RACK_H);
+        box(S, x + dir * (Math.floor(k / (RACK_W * RACK_H)) + 0.5) * PITCH, Math.floor(r / RACK_W) * PITCH,
+          z0 + (r % RACK_W + 0.5) * PITCH, CUBE, CUBE, CUBE, color, pi, 0);
+      }
+    };
+    const slices = n => Math.ceil(n / (RACK_W * RACK_H)) * PITCH;
+    const name = s => s.name || 'pipeline';
+    const sum = p.sum, facts = [];
+    if (sum.total) facts.push(num(sum.done) + ' of ' + num(sum.total) + ' finished');
+    facts.push(sum.running + ' running');
+    if (sum.pending) facts.push(sum.pending + ' waiting');
+    if (sum.failed) facts.push(sum.failed + ' failed');
+    p.facts = facts.join(' · ');
+
+    let x = xStaged;
+    for (const s of p.stacks) {
+      entries.set(pi + '/' + s.name, [xStaged, 0.5, z]);
+      const todo = Math.max(0, s.total - s.done - s.running - s.pending);
+      if (!todo) continue;
+      const n = Math.ceil(todo / per), len = slices(n);
+      stack(n, x, -1, C.staged);
+      picks.push({ lo: [x - len, 0, z0], hi: [x, RACK_H * PITCH, z0 + RACK_W * PITCH], pi,
+        info: { p, title: name(s), lines: [num(todo) + ' jobs staged: they cannot start until jobs they depend on have finished'] } });
+      const fitStaged = Math.floor((len - 0.2) / 0.3);
+      if (fitStaged >= 5) plate(S, x - len, RACK_H * PITCH + 0.1, south, name(s), 0.3, 0.42, pi, fitStaged);
+      x -= len + 1;
+    }
+    west = Math.min(west, x);
+    // The name of the pipeline stands at the head of its staged jobs, on two legs.
+    const [w0, w1] = plate(S, xStaged + 1.2, 1.3, south + 0.4, p.name, 0.5, 0.8, pi, 28);
+    for (const lx of [w0 + 0.3, w1 - 0.3]) box(S, lx, 0, south + 0.4, 0.12, 1.3, 0.12, C.post, pi, 0);
+    picks.push({ lo: [w0, 1.3, south + 0.3], hi: [w1, 2.3, south + 0.5], pi, info: { p, title: p.name, lines: [p.facts] } });
+
+    x = xDone;
+    const failed = [];
+    for (const s of p.stacks) for (const f of s.fail) failed.push({ id: f[0], name: f[1], reason: f[2], allowed: f[3], also: f[4] || '', pi, p, s });
+    // Those that fail elsewhere too stand at the far end.
+    failed.sort((a, b) => !!a.also - !!b.also || a.id - b.id);
+    if (failed.length) {
+      const across = 6, pitch = 0.9, deep = Math.ceil(failed.length / across) * pitch;
+      failed.forEach((j, i) => {
+        item('j' + j.id, 'fail', j, [x + (Math.floor(i / across) + 0.5) * pitch, 0, z0 + (i % across + 0.5) * pitch, 0.7, 0.7, 0.7, 0],
+          j.allowed ? C.allowed : C.failed, {});
+      });
+      box(W, x + deep / 2, 0, z0 + across * pitch / 2, deep + 0.2, 1.6, across * pitch + 0.2, C.failed, pi, 0);
+      failCages.push({ x: x + deep / 2, z: z0 + across * pitch / 2, n: failed.length, pi });
+      x += deep + 1.5;
+    }
+    // From here on it is the load of the vehicle of the pipeline.
+    const truck = { id: p.id, name: p.name, pi, z, train: p.name[0] !== '#', parts: [], frames: [], x0: x, s0: S.length, t0: -1 };
+    for (const s of p.stacks) {
+      if (!s.total) continue;
+      const len = slices(Math.ceil(s.total / per)), n = Math.ceil(s.done / per);
+      sparksCheckStack(p.id + '/' + s.name, s.done, s.total, x + len / 2, RACK_H * PITCH + 0.2, z, first);
+      box(truck.frames, x + len / 2, 0, z, len + 0.06, RACK_H * PITCH + 0.03, RACK_W * PITCH + 0.06, C.wire, pi, 0);
+      box(truck.parts, x + len / 2, 0, z, len + 0.5, 0.06, RACK_W * PITCH + 0.5, C.post, pi, 0);
+      stack(n, x, 1, C.finished);
+      exits.set(pi + '/' + s.name, [x + slices(n), 0.5, z]);
+      picks.push({ lo: [x, 0, z0], hi: [x + len, RACK_H * PITCH, z0 + RACK_W * PITCH], pi,
+        info: { p, title: name(s), lines: [num(s.done) + ' of ' + num(s.total) + ' jobs finished' + (s.fail.length ? ', ' + s.fail.length + ' of them failed' : '')] } });
+      const fitDone = Math.floor((len - 0.2) / 0.3);
+      if (fitDone >= 5) plate(truck.parts, x, RACK_H * PITCH + 0.1, south, name(s), 0.3, 0.42, pi, fitDone, false, truck);
+      x += len + 1;
+    }
+    Object.assign(truck, { s1: S.length, x1: Math.max(x - 1, truck.x0 + 2) });
+    vehicle(truck, pi);
+    trucks.push(truck);
+    picks.push({ lo: [truck.x1, 0, z0], hi: [truck.front, 3, z0 + RACK_W * PITCH], pi,
+      info: { p, title: p.name, lines: [(truck.train ? 'The train of this branch' : 'The lorry of this pull request') + ': it leaves with the finished jobs when the pipeline ends', p.facts] } });
+    if (truck.train) {
+      for (const side of [-1, 1]) box(S, truck.x0 + 400, 0, z + side * 1.5, 800, 0.1, 0.18, C.wire, pi, 0);
+      // Open-frame railway portal arch framing the branch train's exit.
+      box(W, xDone - 1.2, 0, z, 0.6, 5.4, RACK_W * PITCH + 2.2, C.wire, -1, 0);
+    }
+    east = Math.max(east, truck.front + 2);
+    // The vehicle carries the name of its pipeline along its side, and leaves with it.
+    const [b0, b1] = plate(truck.parts, truck.front - 0.4, 2.7, south + 0.4, p.name, 0.5, 0.8, pi, 26, true, truck);
+    for (const lx of [b0 + 0.3, b1 - 0.3]) box(truck.parts, lx, 0, south + 0.4, 0.12, 2.7, 0.12, C.post, pi, 0);
+    picks.push({ lo: [b0, 2.7, south + 0.3], hi: [b1, 3.7, south + 0.5], pi, info: { p, title: p.name, lines: [p.facts] } });
+  });
+  sparksEndBuild();
+
+  // The floor, painted zone dividers, real 3D overhead category signs, and viewpoints.
+  const half = Math.max(rowSpan, poolSpan, 30) / 2 + 6;
+  box(S, 0, -1, 0, 20000, 1, 20000, C.floor, -1, 1);
+  // Subtle painted floor stripes dividing the four zones + dashed forklift avenue centerline.
+  for (const sx of [xStaged + APRON * 0.45, xDone - APRON * 0.45]) {
+    box(S, sx, 0.008, 0, 0.28, 0.01, half * 2, C.post, -1, 0);
+  }
+  for (let dz = -half + 2; dz < half - 2; dz += 5) {
+    box(S, -LANE / 2, 0.008, dz, 0.18, 0.01, 2.2, C.post, -1, 0);
+  }
+  // The board stands behind the bays and faces the hall.
+  const bw = BOARD.cols * BOARD.cw, bh = BOARD.rows * BOARD.ch, dark = [0.075, 0.085, 0.1];
+  Object.assign(board, { x: cols * BAY / 2, y: 4.5, z: -half - 8 });
+  box(S, board.x, board.y - 0.5, board.z, bw + 3.4, bh + 1, 0.5, dark, -1, 0);
+  for (const side of [-1, 1]) box(S, board.x + side * (bw / 2 - 2), 0, board.z - 0.1, 0.5, board.y - 0.5, 0.3, dark, -1, 0);
+  // Overhead 3D category signboards.
+  signBoard3d(S, xStaged - 6, 12.2, -half - 2, ['STAGED'], C.staged, 2.2, 3.2, 0);
+  signBoard3d(S, -LANE - depth / 2, 12.2, -half - 2, ['WAITING', 'FOR A RUNNER'], C.waiting, 1.9, 2.6, 0);
+  signBoard3d(S, board.x, board.y + bh + 1.15, board.z, ['RUNNING'], C.running, 2.4, 3.3, 0.9);
+  signBoard3d(S, xDone - 4, 12.2, -half - 2, ['FINISHED'], C.finished, 2.2, 3.2, 0);
+  const longest = pools.flatMap(q => q.r).sort((a, b) => b.ran - a.ran || a.id - b.id).slice(0, BOARD.rows - 1);
+  boardSay(...boardLines(longest), false);
+  longest.forEach((j, i) => {
+    const y = board.y + (BOARD.rows - 2 - i) * BOARD.ch;
+    picks.push({ lo: [board.x - bw / 2, y, board.z], hi: [board.x + bw / 2, y + BOARD.ch, board.z + 0.4], pi: j.pi, jump: 'j' + j.id });
+  });
+  views.board = lookFrom([board.x, board.y + bh * 0.4, board.z + bw * 1.75], [board.x, board.y + bh * 0.45, board.z]);
+  const width = east - west, cx = (east + west) / 2;
+  views.overview = fit(west, east, half);
+  views.staged = lookFrom([xStaged + 12, 10, rowSpan / 2 + 12], [xStaged - 12, 0, 0]);
+  views.waiting = lookFrom([-LANE - depth - 16, 12, poolSpan / 2 + 6], [-LANE, 0, -poolSpan / 8]);
+  views.running = lookFrom([-LANE - 8, 16, poolSpan / 2 + 10], [cols * BAY * 0.4, 0, -poolSpan / 8]);
+  views.finished = lookFrom([xDone - 12, 10, rowSpan / 2 + 12], [xDone + 14, 0, 0]);
+
+  // Jobs move from where they were. A new one comes from the staged jobs of
+  // its stack, and one that ran and is gone leaves for the finished ones.
+  const t = performance.now(), belts = beltsBuild(S, pools, P, trucks, cols);
+  let onBelt = 0;
+  events = [];
+  if (!first) for (const it of next.values()) {
+    const old = items.get(it.key), kind = old ? old.kind : '';
+    if (it.kind === 'run' && kind !== 'run') events.push({ type: 'runner', x: it.to[0], z: it.to[2], size: it.to[3], usual: it.job.usual, tags: it.tags });
+    if (it.kind === 'fail' && kind !== 'fail') events.push({ type: 'failed', x: it.to[0], z: it.to[2], size: it.to[3], reason: it.job.reason, from: kind === 'run' ? [old.now[0], old.now[2]] : null });
+  }
+  for (const it of next.values()) {
+    const old = items.get(it.key);
+    const from = first ? it.to : old ? old.now : (entries.get(it.pi + '/' + it.job.s.name) || it.to).concat(it.to.slice(3));
+    Object.assign(it, { from: from.slice(), now: from.slice(), t0: first ? -1 : t });
+    if (!first && old && old.kind === 'run' && it.kind === 'fail') beltRoute(it, old.tags, pools, P, belts, t, onBelt++);
+  }
+  if (!first) for (const old of items.values()) {
+    if (next.has(old.key) || old.kind !== 'run' || !old.job) continue;
+    const to = exits.get(old.pi + '/' + old.job.s.name);
+    if (to && P[old.pi] && P[old.pi].id === old.job.p.id) {
+      next.set(old.key, { ...old, kind: 'gone', beacon: false, cage: 0, from: old.now.slice(), to: [...to, CUBE, CUBE, CUBE, 0], t0: t, color: C.finished });
+      beltRoute(next.get(old.key), old.tags, pools, P, belts, t, onBelt++);
+      events.push({ type: 'finished', x: old.now[0], z: old.now[2], size: old.to[3], usual: old.job.usual, tags: old.tags });
+    }
+  }
+  failsBuild();
+  trucksBuild(scene, trucks, first, t);
+  cranesBuild(S, pools, depth, next, first);
+  robotsBuild(W, pools, next);
+  items = next;
+  catBuild(pools, picks, first);
+  solid.set(S, gl.STATIC_DRAW);
+  frames.set(W, gl.STATIC_DRAW);
+  scene = { labels, picks, views, fog: 0.22 / Math.max(width, 2 * half), per, P, total, running, pools, xStaged, xDone, half, trucks, S, events, cranes, failCages };
+  // What was pointed at or picked is of the floor before: the picked job is
+  // found again if it is still there, and an open search is done again.
+  hovered = null;
+  if (picked && picked.key) picked = items.get(picked.key) || null;
+  if (find.open) findUpdate();
+  need = true;
+}
+
+// ---- Text
+const num = n => n.toLocaleString('en-US');
+function dur(secs) {
+  secs = Math.max(0, Math.round(secs));
+  if (secs < 60) return secs + 's';
+  if (secs < 3600) return Math.floor(secs / 60) + 'm ' + secs % 60 + 's';
+  return Math.floor(secs / 3600) + 'h ' + Math.floor(secs % 3600 / 60) + 'm';
+}
+const clock = t => new Date(t * 1000).toISOString().slice(11, 16) + ' UTC';
+// What there is to say about a box. Names come from GitLab, so they are only
+// ever set as text.
+function describe(target) {
+  if (target.jump) target = items.get(target.jump) || target;
+  if (target.info) return target.info;
+  if (!target.job) return { p: scene.P[target.pi], title: 'A line of the board', lines: [] };
+  const j = target.job, lines = [];
+  if (target.kind === 'wait') {
+    lines.push('Waiting for a runner' + (j.waited ? ' for ' + dur(j.waited) : ''));
+    if (j.usual) lines.push('Usually runs for ' + dur(j.usual));
+  } else if (target.kind === 'run' || target.kind === 'gone') {
+    lines.push('Running for ' + dur(j.ran) + (j.usual ? ', usually ' + dur(j.usual) : ', with no earlier runs to compare it to'));
+    if (j.slow) lines.push('Over twice as long as usual: it may be stuck');
+    if (target.to[3] >= EMBLEM_MIN && emblemOf(j.name).what) lines.push('Its crate carries ' + emblemOf(j.name).what);
+  } else {
+    lines.push('Failed' + (j.reason ? ': ' + j.reason.replace(/_/g, ' ') + ' (' + FAIL_WORDS[failKind(j.reason)] + ')' : '') + (j.allowed ? ', which it is allowed to' : ''));
+    if (j.also) lines.push('Also fails in ' + j.also + ', so it was probably not broken here');
+  }
+  if (target.tags) lines.push('Runner tags: ' + target.tags);
+  return { p: j.p, title: j.name, stack: j.s.name, lines, job: j.id, at: j.p.at };
+}
+function fill(el, info, links) {
+  el.textContent = '';
+  const add = (tag, text, parent) => {
+    const e = document.createElement(tag);
+    e.textContent = text;
+    (parent || el).appendChild(e);
+    return e;
+  };
+  add('b', info.title);
+  add('p', info.p.name + (info.stack ? ' · ' + info.stack : '')).className = 'dim';
+  for (const line of info.lines) add('p', line);
+  if (info.at) add('p', 'As of ' + clock(info.at)).className = 'dim';
+  if (!links) return;
+  const p = add('p', '');
+  if (info.job) {
+    add('a', 'Job on GitLab', p).href = data.job + info.job;
+    p.append(' · ');
+  }
+  if (info.p.url) add('a', 'Page of the pipeline', p).href = info.p.url;
+}
+function hud() {
+  const P = scene.P, t = scene.total;
+  $('title').textContent = 'CI floor: ' + data.repo;
+  document.title = 'CI floor: ' + data.repo;
+  const age = s => Math.max(0, Math.round((Date.now() / 1000 - s) / 60));
+  $('sum').textContent = P.length
+    ? P.length + ' running pipelines · ' + t.running + ' jobs running · ' + t.pending + ' waiting for a runner · read ' +
+      (age(t.newest) === age(t.oldest) ? age(t.newest) : age(t.newest) + ' to ' + age(t.oldest)) + ' min ago' +
+      (scene.per > 1 ? ' · a small cube is ' + scene.per + ' jobs' : '')
+    : 'No pipeline is running. The bays are those of the past week.';
+  $('news').textContent = news();
+  if (replay >= 0) $('sum').textContent = 'Replay of ' + clock(seen[replay].at) + ' · ' + $('sum').textContent;
+  const table = $('pipes');
+  table.textContent = '';
+  const row = (cells, tag) => {
+    const tr = document.createElement('tr');
+    for (const c of cells) {
+      const cell = document.createElement(tag);
+      cell.textContent = c;
+      cell.title = c;
+      tr.appendChild(cell);
+    }
+    return tr;
+  };
+  const head = document.createElement('thead'), body = document.createElement('tbody');
+  head.appendChild(row(['Pipeline', 'Done', 'Running', 'Waiting', 'Failed'], 'th'));
+  const order = P.map((p, i) => i).sort((a, b) => P[b].sum.running + P[b].sum.pending - P[a].sum.running - P[a].sum.pending);
+  for (const i of order) {
+    const p = P[i], s = p.sum;
+    const tr = row([p.name, s.total ? Math.floor(100 * s.done / s.total) + '%' : '', s.running, s.pending || '', s.failed || ''], 'td');
+    if (selected === p.id) tr.className = 'on';
+    tr.onclick = () => select(selected === p.id ? null : p.id, null);
+    body.appendChild(tr);
+  }
+  table.append(head, body);
+  const sel = $('sel');
+  if (picked) fill(sel, describe(picked), true);
+  else if (selected !== null && P.some(p => p.id === selected)) {
+    const p = P.find(p => p.id === selected);
+    fill(sel, { p, title: p.name, lines: [p.facts].concat(p.unstarted ? [p.unstarted + ' stacks have not been generated yet'] : []), at: p.at }, true);
+    sel.querySelector('p').remove();
+  } else sel.textContent = '';
+}
+function select(pipeline, target) {
+  selected = pipeline;
+  picked = target;
+  hud();
+  need = true;
+}
+
+// ---- Lighting: feathered contact shadows (kind 4) and real-data floor light pools.
+const lightPos = new Float32Array(MAX_LIGHTS * 4);
+const lightCol = new Float32Array(MAX_LIGHTS * 3);
+function contactShadow(M, it) {
+  const v = it.now;
+  if (v[1] > 0.2) return;
+  if (it.kind === 'run') {
+    box(M, v[0], 0.0505, v[2], v[3] * 1.32, 0.006, v[5] * 1.32, C.pad, -1, 4);
+  } else if (it.kind === 'wait') {
+    const pw = v[6] > 0.02 ? Math.min(0.3, v[3] * 0.5) * 2.4 : v[3] * 1.3;
+    const pz = v[6] > 0.02 ? Math.min(0.3, v[5] * 0.5) * 2.4 : v[5] * 1.3;
+    box(M, v[0], 0.031, v[2], pw, 0.006, pz, C.lane, -1, 4);
+  } else if (it.kind === 'fail') {
+    box(M, v[0], 0.004, v[2], v[3] * 1.35, 0.006, v[5] * 1.35, C.floor, -1, 4);
+  }
+}
+function lightsUpload(blink, u) {
+  let n = 0;
+  const push = (x, z, r, w, col) => {
+    if (n >= MAX_LIGHTS) return;
+    lightPos[n * 4] = x; lightPos[n * 4 + 1] = z; lightPos[n * 4 + 2] = r; lightPos[n * 4 + 3] = w;
+    lightCol[n * 3] = col[0]; lightCol[n * 3 + 1] = col[1]; lightCol[n * 3 + 2] = col[2];
+    n++;
+  };
+  const pulse = still.matches ? 0.85 : (blink ? 1.2 : 0.35);
+  const warm = [1.0, 0.95, 0.82];
+  const now = performance.now();
+  if (fork.on) {
+    const flash = now - fork.honkT < 280;
+    push(fork.x + Math.cos(fork.yaw) * 5.2, fork.z + Math.sin(fork.yaw) * 5.2, flash ? 13.5 : 10.5, flash ? 1.45 : 0.95, warm);
+  }
+  for (const it of items.values()) {
+    if (!it.beacon) continue;
+    push(it.now[0], it.now[2], 10.5, pulse, blink ? C.failed : C.slow);
+  }
+  const cages = (scene.failCages || []).slice().sort((a, b) => b.n - a.n);
+  for (const fc of cages) {
+    push(fc.x, fc.z, 7.5 + Math.min(6, fc.n * 0.4), 0.72, C.failed);
+  }
+  for (const sm of smokes) {
+    push(sm.x, sm.z, 7.5, 0.52, C.failed);
+  }
+  for (const c of cranes) {
+    if (c.clamped) push(c.x, c.z, 7.5, 0.58, C.running);
+  }
+  // Vehicle headlights and reversing lamps (locomotive + departing/backing/parked trucks).
+  for (const tr of leaving) {
+    const secs = (now - tr.t0) / 1000;
+    const dx = still.matches ? 9999 : 2.6 * Math.max(0, secs - 1) ** 2;
+    if (dx > 500) continue;
+    if (tr.status === 'failed') push(tr.x0 + dx, tr.z, 9.5, pulse, C.failed);
+    else if (tr.status !== 'canceled') push(tr.front + dx + 4.5, tr.z, 10.5, 0.85, warm);
+  }
+  const trucks = (scene.trucks || []).slice().sort((a, b) => (b.train ? 1 : 0) - (a.train ? 1 : 0) || (b.t0 >= 0 ? 1 : 0) - (a.t0 >= 0 ? 1 : 0));
+  for (const tr of trucks) {
+    if (tr.t0 >= 0) {
+      const k = clamp((now - tr.t0) / 4500, 0, 1), dx = 170 * (1 - k) ** 3;
+      if (blink) push(tr.x0 + dx - 2.0, tr.z, 8.5, 0.78, warm);
+    } else if (night) {
+      push(tr.front + 4.0, tr.z, tr.train ? 11.5 : 7.8, tr.train ? 0.78 : 0.48, warm);
+    }
+  }
+  gl.uniform1f(u.night, night ? 1 : 0);
+  gl.uniform1i(u.lnum, n);
+  if (n) {
+    gl.uniform4fv(u.lpos, lightPos);
+    gl.uniform3fv(u.lcol, lightCol);
+  }
+}
+
+// ---- Supply arcs: elevated voxel-bead flow paths shown ONLY when a pipeline
+// is selected. Number of beads reflects real job counts per leg; constant pace.
+function arcDraw(M, x0, y0, z0, x1, y1, z1, count, color, now, pi) {
+  const len = Math.hypot(x1 - x0, z1 - z0);
+  if (len < 1) return;
+  const arch = clamp(len * 0.24, 6, 22);
+  const beads = clamp(count, 1, 18);
+  const shift = still.matches ? 0 : ((now / 1000) * 8.5 / Math.max(14, len)) % 1;
+  const pos = t => [
+    x0 + (x1 - x0) * t,
+    y0 + (y1 - y0) * t + Math.sin(Math.PI * t) * arch,
+    z0 + (z1 - z0) * t,
+  ];
+  const scale = clamp(cam.y / 65, 0.85, 2.6);
+  // Crisp dashed guide dots along the curve so the full arc reads from overview too.
+  const steps = Math.max(12, Math.min(36, Math.round(len / 2.6)));
+  for (let i = 1; i < steps; i++) {
+    const [gx, gy, gz] = pos(i / steps);
+    box(M, gx, gy, gz, 0.24 * scale, 0.16 * scale, 0.24 * scale, color, pi, 0);
+  }
+  // Directional beads (head + smaller trailing tail) marching left-to-right.
+  for (let i = 0; i < beads; i++) {
+    const t = (i / beads + shift) % 1;
+    const [bx, by, bz] = pos(t);
+    box(M, bx, by, bz, 0.68 * scale, 0.68 * scale, 0.68 * scale, color, pi, 6);
+    const tt = t - 0.022;
+    if (tt > 0) {
+      const [tx, ty, tz] = pos(tt);
+      box(M, tx, ty, tz, 0.42 * scale, 0.42 * scale, 0.42 * scale, color, pi, 0);
+    }
+  }
+}
+function arcsDraw(M, now) {
+  if (selected === null || !scene) return;
+  const pi = scene.P.findIndex(p => p.id === selected);
+  if (pi < 0) return;
+  const p = scene.P[pi], zRow = p.z;
+  const byPool = new Map();
+  const add = (tags, bucket, x, y, z) => {
+    let e = byPool.get(tags);
+    if (!e) byPool.set(tags, e = { wx: 0, wy: 0, wz: 0, wn: 0, rx: 0, ry: 0, rz: 0, rn: 0 });
+    e[bucket + 'x'] += x; e[bucket + 'y'] += y; e[bucket + 'z'] += z; e[bucket + 'n']++;
+  };
+  for (const it of items.values()) {
+    if (it.pi !== pi) continue;
+    const v = it.now;
+    if (it.kind === 'wait') add(it.tags, 'w', v[0], v[1] + v[6] + v[4], v[2]);
+    else if (it.kind === 'run') add(it.tags, 'r', v[0], v[1] + v[4], v[2]);
+  }
+  const xS = scene.xStaged, xD = scene.xDone;
+  const hasStaged = p.sum.total > p.sum.done + p.sum.running + p.sum.pending;
+  for (const e of byPool.values()) {
+    if (e.wn && hasStaged) {
+      const wx = e.wx / e.wn, wy = e.wy / e.wn + 0.6, wz = e.wz / e.wn;
+      arcDraw(M, xS - 0.5, 1.8, zRow, wx, wy, wz, e.wn, C.waiting, now, pi);
+    }
+    if (e.rn) {
+      const rx = e.rx / e.rn, ry = e.ry / e.rn + 0.6, rz = e.rz / e.rn;
+      if (!e.wn && hasStaged) arcDraw(M, xS - 0.5, 1.8, zRow, rx, ry, rz, e.rn, C.running, now, pi);
+      arcDraw(M, rx, ry, rz, xD + 1.2, 2.0, zRow, e.rn, C.running, now, pi);
+    }
+  }
+}
+
+// ---- Drawing
+function resize() {
+  const ratio = Math.min(2, devicePixelRatio || 1), w = Math.round(canvas.clientWidth * ratio), h = Math.round(canvas.clientHeight * ratio);
+  if (canvas.width === w && canvas.height === h) return;
+  canvas.width = w;
+  canvas.height = h;
+  need = true;
+}
+function draw(blink) {
+  matrices();
+  const M = [], F = [], now = performance.now();
+  for (const it of items.values()) {
+    const v = wobPos(it, now), lit = it === hovered || it === picked || (tour && tour.list[tour.i].key === it.key);
+    const color = lit ? it.color.map(c => c + (1 - c) * 0.4) : it.color;
+    contactShadow(M, it);
+    if (v[6] > 0.02) box(M, v[0], v[1], v[2], Math.min(0.3, v[3] * 0.5), v[6], Math.min(0.3, v[5] * 0.5), C.post, it.pi, 0);
+    if (it.kind !== 'fail' || !failDraw(M, it, v, color)) box(M, v[0], v[1] + v[6], v[2], v[3], v[4], v[5], color, it.pi, 0);
+    if (v[3] >= EMBLEM_MIN && it.kind !== 'fail') emblemDraw(M, it, v, color);
+    if (it.cage) box(F, v[0], v[1], v[2], it.cage + 0.05, it.cage + 0.03, it.cage + 0.05, C.wire, it.pi, 0);
+    if (it === picked) box(F, v[0], v[1] + v[6], v[2], v[3] + 0.12, v[4] + 0.12, v[5] + 0.12, C.ink, -1, 0);
+    if (it.beacon) {
+      const top = v[1] + Math.max(v[4], it.cage);
+      box(M, v[0], top, v[2], 0.07, 0.8, 0.07, C.wire, it.pi, 0);
+      box(M, v[0], top + 0.8, v[2], 0.45, 0.45, 0.45, C.failed, it.pi, 2);
+    }
+  }
+  boardDraw(M);
+  marqueesDraw(M, now);
+  cranesDraw(M);
+  robotsDraw(M, now);
+  trucksDraw(M, F, now);
+  failsDraw(M, now);
+  catDraw(M, now);
+  arcsDraw(M, now);
+  findDraw(M, F);
+  forkDraw(M, now);
+  sparksDraw(M, now);
+  moving.set(M, gl.DYNAMIC_DRAW);
+  movingFrames.set(F, gl.DYNAMIC_DRAW);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(...C.sky, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.CULL_FACE);
+  const u = prog.u, P = scene.P;
+  gl.useProgram(prog.p);
+  gl.uniformMatrix4fv(u.vp, false, vp);
+  gl.uniform3f(u.eye, cam.x, cam.y, cam.z);
+  gl.uniform3fv(u.fog, C.sky);
+  gl.uniform3fv(u.grid, C.grid);
+  gl.uniform3fv(u.floor, C.floor);
+  gl.uniform1f(u.fogk, scene.fog);
+  gl.uniform1f(u.sel, P.findIndex(p => p.id === selected));
+  gl.uniform1f(u.blink, blink ? 1.25 : 0.5);
+  lightsUpload(blink, u);
+  gl.uniform1i(u.atlas, 0);
+  gl.uniform1f(u.lines, 0);
+  solid.draw();
+  moving.draw();
+  gl.uniform1f(u.lines, 1);
+  frames.draw();
+  movingFrames.draw();
+}
+
+// ---- The cat: every hall has one. It sits on the crate of the job that has
+// run the longest, and when that becomes another job it jumps down and walks
+// there along the aisles between the bays. With nothing running it sleeps
+// under the board. It is no job.
+const cat = { x: 0, y: 0, z: 0, cx: 0, path: [], top: 0, dir: 0, pose: 'sleep', then: 'sleep', face: 1, born: false, watched: null };
+const CAT = 1.5;
+function catBuild(pools, picks, first) {
+  const j = pools.flatMap(q => q.r).sort((a, b) => b.ran - a.ran || a.id - b.id)[0], it = j && items.get('j' + j.id);
+  let tx = board.x, tz = board.z + 1.4;
+  Object.assign(cat, { then: 'sleep', face: 1, watched: null, top: 0 });
+  if (it) {
+    // In a corner of a large crate, as the middle is for its emblem.
+    const s = it.to[3], off = s >= EMBLEM_MIN ? s / 2 - 0.35 : 0;
+    tx = it.to[0] - off; tz = it.to[2] + off;
+    Object.assign(cat, { then: 'sit', face: 0, watched: it, top: it.to[1] + it.to[4] });
+  }
+  if (first || !cat.born || still.matches) {
+    Object.assign(cat, { x: tx, y: cat.top, z: tz, path: [], born: true });
+  } else if (Math.abs(tx - cat.x) + Math.abs(tz - cat.z) > 0.01) {
+    // Down to the east of its crate, along that aisle, along the aisle below the other crate, and up.
+    const east = cat.cx + BAY / 2, to = (it ? it.to[0] : tx) + BAY / 2, south = (it ? it.to[2] : tz) + BAY / 2;
+    cat.path = [[east, cat.z], [east, south], [to, south], [to, tz], [tx, tz]];
+  }
+  cat.cx = it ? it.to[0] : tx;
+  picks.push({ lo: [tx - 0.4, cat.top, tz - 0.4], hi: [tx + 0.4, cat.top + 1.1, tz + 0.4], pi: j ? j.pi : -1, info: {
+    p: j ? j.p : { name: 'Not a job' }, title: 'The hall cat',
+    lines: [j ? 'It sits on the job that has run the longest: ' + j.name + ', for ' + dur(j.ran) : 'Nothing is running, so it sleeps under the board'] } });
+}
+function catStep(dt) {
+  const rise = y => { cat.y += (y - cat.y) * Math.min(1, 12 * dt); };
+  if (!cat.path.length) {
+    const it = cat.watched;
+    rise(it ? it.now[1] + it.now[4] : 0);
+    Object.assign(cat, { pose: cat.then, dir: cat.face });
+    // Its tail moves only for one who stands near.
+    if (!still.matches && awake() && Math.hypot(cam.x - cat.x, cam.y - cat.y, cam.z - cat.z) < 45) need = true;
+    return;
+  }
+  const [x, z] = cat.path[0], dx = x - cat.x, dz = z - cat.z, step = 6 * dt;
+  if (Math.abs(dx) > 0.005) { cat.x += clamp(dx, -step, step); cat.dir = dx > 0 ? 0 : 2; }
+  else if (Math.abs(dz) > 0.005) { cat.z += clamp(dz, -step, step); cat.dir = dz > 0 ? 1 : 3; }
+  else cat.path.shift();
+  // On the floor, but for the jump onto the crate at the end.
+  rise(cat.path.length === 1 ? cat.top : 0);
+  cat.pose = 'walk';
+  need = true;
+}
+// A loud noise at (x, z): the cat jumps if it is within 15 m, and says whether it did.
+function catStartle(x, z) {
+  if (still.matches || Math.hypot(x - cat.x, z - cat.z) > 15) return false;
+  cat.startled = performance.now();
+  return need = true;
+}
+function catDraw(M, now) {
+  const F = [[1, 0], [0, 1], [-1, 0], [0, -1]][cat.dir], t = now / 1000, fur = C.ink, dark = C.post;
+  // A part by how far forward, up and to the right it is, and how long, high and wide.
+  const hop = clamp((now - (cat.startled || -1e9)) / 500, 0, 1), up = Math.sin(Math.PI * hop) * 0.9;
+  if (hop < 1) need = true;
+  const part = (f, u, r, l, h, w, color) => box(M, cat.x + (f * F[0] - r * F[1]) * CAT, cat.y + up + u * CAT, cat.z + (f * F[1] + r * F[0]) * CAT,
+    (F[0] ? l : w) * CAT, h * CAT, (F[0] ? w : l) * CAT, color || fur, -1, 0);
+  const ears = (f, u) => { for (const r of [-0.07, 0.07]) part(f, u, r, 0.05, 0.07, 0.05); };
+  if (cat.pose === 'walk') {
+    const a = Math.sin(t * 14) * 0.06;
+    part(0, 0.16, 0, 0.5, 0.18, 0.18);
+    part(0.32, 0.26, 0, 0.2, 0.18, 0.2); ears(0.34, 0.44);
+    part(-0.26, 0.28, 0, 0.07, 0.22, 0.07);
+    part(-0.29, 0.47, still.matches ? 0 : Math.sin(t * 7) * 0.02, 0.06, 0.11, 0.06);
+    part(0.17 + a, 0, 0.06, 0.06, 0.16, 0.06, dark); part(0.17 - a, 0, -0.06, 0.06, 0.16, 0.06, dark);
+    part(-0.17 - a, 0, 0.06, 0.06, 0.16, 0.06, dark); part(-0.17 + a, 0, -0.06, 0.06, 0.16, 0.06, dark);
+  } else if (cat.pose === 'sit') {
+    part(-0.02, 0, 0, 0.26, 0.34, 0.22);
+    part(0.12, 0, 0.06, 0.06, 0.2, 0.06, dark); part(0.12, 0, -0.06, 0.06, 0.2, 0.06, dark);
+    part(0.06, 0.34, 0, 0.2, 0.18, 0.2); ears(0.06, 0.52);
+    // Rooted five-segment tail: anchored to the body while the tip sways smoothly.
+    const live = !still.matches && awake();
+    for (let i = 0; i < 5; i++) {
+      const sway = live ? Math.sin(t * 1.8 - i * 0.45) * 0.018 * i : 0;
+      const lift = i > 1 ? (i - 1) * 0.016 : 0;
+      part(-0.15 - i * 0.06, lift, 0.02 + i * 0.02 + sway, 0.08, 0.055, 0.06);
+    }
+  } else {
+    const breath = still.matches ? 0 : Math.sin(t * 1.6) * 0.012;
+    part(0, 0, 0, 0.42, 0.16 + breath, 0.3);
+    part(0.18, 0.02, 0.1, 0.18, 0.14, 0.18); ears(0.18, 0.16);
+    part(-0.04, 0, -0.17, 0.36, 0.06, 0.06);
+  }
+}
+
+// ---- Failures: why a job failed shows in the shape of its box. One that
+// failed in its script has burst open, with its lid aside. One that the runner
+// or GitLab failed is whole, and the bay it stood in smokes until the next
+// reading. One that ran out of time carries an hourglass. A grey strap is on
+// one that fails elsewhere too, so that this pipeline did not break it.
+let smokes = [];
+const failKind = reason => /timeout/.test(reason) ? 'time'
+  : /runner|scheduler|api_failure|data_integrity|unmet_prerequisites/.test(reason) ? 'infra' : 'script';
+const FAIL_WORDS = { time: 'it ran out of time', infra: 'the runner failed, not the build', script: 'its script failed' };
+// Draws a failed job and says whether it drew the box itself.
+function failDraw(M, it, v, color) {
+  const [x, y, z, sx, sy, sz] = v, j = it.job, kind = failKind(j.reason || ''), grey = C.wire;
+  if (kind === 'script') {
+    box(M, x, y, z, sx, sy * 0.72, sz, color, it.pi, 0);
+    box(M, x, y + sy * 0.72, z, sx * 0.8, sy * 0.02, sz * 0.8, color.map(c => c * 0.3), it.pi, 0);
+    box(M, x + sx * 0.2, y + sy * 0.8, z - sz * 0.1, sx * 0.82, sy * 0.1, sz * 0.82, color, it.pi, 0);
+  } else {
+    box(M, x, y, z, sx, sy, sz, color, it.pi, 0);
+  }
+  if (kind === 'time') {
+    [[0.5, 0, 0.06], [0.34, 0.06, 0.12], [0.12, 0.18, 0.1], [0.34, 0.28, 0.12], [0.5, 0.4, 0.06]]
+      .forEach(([w, up, h]) => box(M, x, y + sy * (1 + up), z, sx * w, sy * h, sz * w, grey, it.pi, 0));
+  }
+  if (j.also) box(M, x, y + sy * 0.3, z, sx * 1.08, sy * 0.18, sz * 1.08, grey, it.pi, 0);
+  return true;
+}
+function failsBuild() {
+  smokes = events.filter(e => e.type === 'failed' && e.from && failKind(e.reason || '') === 'infra')
+    .map((e, i) => ({ x: e.from[0], z: e.from[1], phase: i * 0.37 }));
+}
+function failsDraw(M, now) {
+  if (!smokes.length) return;
+  const grey = C.post.map((c, i) => (2 * c + C.sky[i]) / 3);
+  for (const s of smokes) for (let i = 0; i < 7; i++) {
+    const age = still.matches ? i / 7 : (now / 2600 + s.phase + i / 7) % 1, size = (0.35 + age) * (1 - age ** 4);
+    box(M, s.x + Math.sin(age * 5 + i) * 0.35 * age, 0.4 + age * 7, s.z + Math.cos(age * 4 + i * 2) * 0.35 * age, size, size, size, grey, -1, 0);
+  }
+  if (!still.matches && awake()) need = true;
+}
+
+// ---- Emblems: a large crate, of a job that usually runs for 20 minutes or
+// more, carries a figure of boxes that says what is in it: the dragon of
+// llvm, the snake of a Python package. Any other large crate has a bar code
+// that is made from its name. Each part is [x, y, z, sx, sy, sz] in sides of
+// the crate, from the middle of its top, where +x is the way the jobs move.
+const EMBLEM_MIN = 1.2;
+const pair = (x, y, z, sx, sy, sz) => [[x, y, z, sx, sy, sz], [x, y, -z, sx, sy, sz]];
+const EMBLEMS = [
+  [/^(llvm|clang|flang|lld)/, 'a dragon', [[0, 0, 0, .46, .2, .24], [-.33, 0, 0, .22, .1, .1], [-.46, 0, 0, .08, .22, .08],
+    [.2, .2, 0, .12, .2, .12], [.3, .36, 0, .26, .14, .18], ...pair(.24, .5, .06, .05, .1, .05),
+    ...pair(-.02, .2, .24, .26, .05, .26), ...pair(-.06, .25, .42, .18, .05, .14)]],
+  [/^(gcc|binutils|glibc|gdb|gmake)/, 'a gnu', [[0, 0, 0, .3, .3, .28], [.2, 0, 0, .14, .16, .2],
+    ...pair(0, .3, .17, .1, .08, .14), ...pair(0, .3, .26, .1, .26, .08)]],
+  [/^(rust|cargo)/, 'a gear', [[0, 0, 0, .42, .1, .42], [.27, 0, 0, .12, .1, .14], [-.27, 0, 0, .12, .1, .14],
+    ...pair(0, 0, .27, .14, .1, .12), ...pair(.2, 0, .2, .12, .1, .12), ...pair(-.2, 0, .2, .12, .1, .12), [0, .1, 0, .18, .05, .18]]],
+  [/^py-(torch|tensorflow|jax)/, 'a flame', [[0, 0, 0, .3, .12, .3], [0, .12, 0, .22, .14, .22], [.03, .26, 0, .14, .14, .14], [.06, .4, 0, .07, .12, .07]]],
+  [/^(py-|python)/, 'a snake', [[0, 0, 0, .62, .1, .62], [0, .1, 0, .46, .1, .46], [0, .2, 0, .3, .1, .3],
+    [.08, .3, 0, .12, .16, .12], [.16, .42, 0, .26, .1, .16], [.32, .44, 0, .08, .03, .04]]],
+  [/^(cmake|ninja|meson)/, 'a triangle', [[0, 0, 0, .6, .1, .14], [0, .1, 0, .46, .1, .14], [0, .2, 0, .32, .1, .14], [0, .3, 0, .18, .1, .14], [0, .4, 0, .06, .08, .14]]],
+  [/^(paraview|visit|vtk|ascent|catalyst)/, 'an eye', [[0, 0, 0, .66, .06, .26], [0, 0, 0, .46, .07, .4], [0, .07, 0, .2, .08, .2]]],
+  [/^(cuda|hip|rocm|nvhpc|cudnn)/, 'a chip', [[0, 0, 0, .44, .1, .44], [0, .1, 0, .2, .04, .2],
+    ...[-1, 0, 1].flatMap(k => [[.27, 0, k * .14, .1, .04, .06], [-.27, 0, k * .14, .1, .04, .06], ...pair(k * .14, 0, .27, .06, .04, .1)])]],
+  [/mpi|^mpich|^mvapich/, 'a pile of mail', [[0, 0, 0, .5, .07, .36], [.05, .07, .04, .5, .07, .36], [.1, .14, .08, .5, .07, .36], [.26, .21, .18, .1, .02, .1]]],
+  [/^(hdf5|netcdf|adios|parallel-netcdf|zfp)/, 'a pile of disks', [[0, 0, 0, .5, .1, .5], [0, .14, 0, .5, .1, .5], [0, .28, 0, .5, .1, .5], [0, 0, 0, .12, .42, .12]]],
+  [/^(trilinos|julia)/, 'three pearls', [[.14, 0, 0, .2, .2, .2], ...pair(-.12, 0, .16, .2, .2, .2)]],
+  [/^root/, 'a tree', [[0, 0, 0, .12, .34, .12], [0, .34, 0, .44, .2, .44], [0, .54, 0, .26, .14, .26], [.14, 0, 0, .2, .06, .08], ...pair(-.1, 0, .12, .08, .06, .2)]],
+  [/^boost/, 'a rocket', [[0, 0, 0, .18, .44, .18], [0, .44, 0, .1, .12, .1], [.14, 0, 0, .1, .16, .04], [-.14, 0, 0, .1, .16, .04], ...pair(0, 0, .14, .04, .16, .1)]],
+  [/^(openblas|netlib|petsc|hypre|superlu|mumps|eigen|blis|slepc)/, 'a matrix',
+    [-1, 0, 1].flatMap(i => [-1, 0, 1].map(k => [i * .2, 0, k * .2, .14, i === k ? .22 : .08, .14]))],
+  [/^(qt|gtk|tk)/, 'a window', [[0, 0, 0, .52, .4, .05], [0, .4, 0, .52, .09, .09]]],
+  [/^perl/, 'a camel', [[0, .14, 0, .44, .16, .2], ...pair(.16, 0, .07, .06, .14, .06), ...pair(-.16, 0, .07, .06, .14, .06),
+    [-.02, .3, 0, .18, .1, .16], [.22, .26, 0, .08, .2, .1], [.3, .42, 0, .18, .08, .1]]],
+];
+const emblems = new Map();
+function emblemOf(name) {
+  const pkg = name.split(/[@ ]/)[0];
+  if (!emblems.has(pkg)) {
+    const known = EMBLEMS.find(e => e[0].test(pkg));
+    let e = known && { what: known[1], parts: known[2], shade: 0.78 };
+    if (!e) {
+      // A bar code: bars one or two units wide, as the bits of a hash of the name say.
+      let h = 2166136261, x = -0.36;
+      for (const c of pkg) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+      const parts = [];
+      for (let i = 0; x < 0.3; i++) {
+        const w = h >> i & 1 ? 0.08 : 0.04;
+        parts.push([x + w / 2, 0, 0, w, 0.025, 0.5]);
+        x += w + (h >> i + 12 & 1 ? 0.07 : 0.04);
+      }
+      e = { what: '', parts, shade: 0.5 };
+    }
+    emblems.set(pkg, e);
+  }
+  return emblems.get(pkg);
+}
+function emblemDraw(M, it, v, color) {
+  const e = emblemOf(it.job.name), u = v[3], top = v[1] + v[6] + v[4], c = color.map(k => k * e.shade);
+  for (const [x, y, z, sx, sy, sz] of e.parts) box(M, v[0] + x * u, top + y * u, v[2] + z * u, sx * u, sy * u, sz * u, c, it.pi, 0);
+}
+
+// ---- Belts: what carries a job out of its bay. A job that has finished is
+// packed down to a parcel where it stands and put on the belt along its row
+// of bays. That belt ends on the one that leaves its runners, which ends on
+// the trunk along the docks, and from there a spur goes to the vehicle of each
+// pipeline. A job that failed rides the same way, to the cage.
+const BELT_Y = 0.32, BELT_SPEED = 22;
+function beltsBuild(S, pools, P, trucks, cols) {
+  const strip = (x0, z0, x1, z1) => {
+    const x = (x0 + x1) / 2, z = (z0 + z1) / 2, lx = Math.abs(x1 - x0) + 0.34, lz = Math.abs(z1 - z0) + 0.34;
+    box(S, x, 0, z, lx, BELT_Y - 0.04, lz, C.post, -1, 0);
+    box(S, x, BELT_Y - 0.04, z, lx - 0.1, 0.03, lz - 0.1, C.wire, -1, 0);
+  };
+  const trunk = cols * BAY + 5;
+  let lo = Infinity, hi = -Infinity;
+  for (const q of pools) {
+    if (!q.bays) continue;
+    Object.assign(q, { beltX: q.cols * BAY + 1, beltZ: q.z0 + q.wz });
+    for (let r = 1; r <= q.rows; r++) strip(BAY / 2, q.z0 + r * BAY, q.beltX, q.z0 + r * BAY);
+    if (q.rows > 1) strip(q.beltX, q.z0 + BAY, q.beltX, q.beltZ);
+    strip(q.beltX, q.beltZ, trunk, q.beltZ);
+    lo = Math.min(lo, q.beltZ); hi = Math.max(hi, q.beltZ);
+  }
+  if (lo > hi) return { trunk };
+  P.forEach((p, pi) => {
+    p.beltZ = p.z - RACK_W * PITCH / 2 - 0.5;
+    strip(trunk, p.beltZ, trucks[pi].x1, p.beltZ);
+    lo = Math.min(lo, p.beltZ); hi = Math.max(hi, p.beltZ);
+  });
+  strip(trunk, lo, trunk, hi);
+  return { trunk };
+}
+// The way of job `it`, that ran on runners with `tags`, over the belts to where it goes. The `n`th leaves a little later.
+function beltRoute(it, tags, pools, P, belts, t, n) {
+  const q = pools.find(q => q.tags === tags), p = P[it.pi];
+  if (!q || q.beltX === undefined || !p || p.beltZ === undefined) return;
+  const f = it.from, to = it.to, y = BELT_Y, zr = q.z0 + (clamp(Math.floor((f[2] - q.z0) / BAY), 0, q.rows - 1) + 1) * BAY;
+  const pts = [[f[0], f[1], f[2]], [f[0], y, zr], [q.beltX, y, zr], [q.beltX, y, q.beltZ], [belts.trunk, y, q.beltZ],
+    [belts.trunk, y, p.beltZ], [to[0], y, p.beltZ], [to[0], to[1], to[2]]];
+  const at = [0];
+  for (let i = 1; i < pts.length; i++) at.push(at[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]));
+  const len = at[at.length - 1];
+  Object.assign(it, { belt: { pts, at, len, dur: clamp(len / BELT_SPEED * 1000, 1500, 9000) }, crane: null, t0: t + Math.min(n * 30, 2000) });
+}
+function beltMotion(it, k) {
+  const b = it.belt, d = k * b.len, last = b.pts.length - 2;
+  let i = 0;
+  while (i < last && b.at[i + 1] <= d) i++;
+  const a = b.pts[i], c = b.pts[i + 1], part = (d - b.at[i]) / Math.max(1e-6, b.at[i + 1] - b.at[i]);
+  for (let n = 0; n < 3; n++) it.now[n] = a[n] + (c[n] - a[n]) * part;
+  // It is lifted onto the belt, and off it at the end.
+  if (i === 0 || i === last) it.now[1] += Math.sin(Math.PI * part) * 1.1;
+  // And packed while it is put on.
+  // On the belt it is a parcel of half a meter, so that it can be seen from afar.
+  const packed = ease(Math.min(1, d / Math.max(0.5, b.at[1]))), ride = Math.max(0.55, it.to[3]), end = i === last ? ease(part) : 0;
+  for (let n = 3; n < 6; n++) it.now[n] = it.from[n] + (ride - it.from[n]) * packed + (it.to[n] - ride) * end;
+  it.now[6] = 0;
+}
+
+// ---- Trucks: the finished jobs of a pipeline are the load of a vehicle that
+// stands at its dock, a lorry for a pull request and a train for a branch. A
+// pipeline that is new in a reading backs in, and one that has ended drives
+// off with its load, with lamps that say how it ended. Its parts are lists of
+// boxes that are drawn shifted along x while it moves.
+let leaving = [], events = [];
+function vehicle(tr, pi) {
+  const P = tr.parts, z = tr.z, wide = RACK_W * PITCH, x = tr.x1 + 0.5;
+  const wheel = (wx, r) => { for (const side of [-1, 1]) box(P, wx, 0, z + side * (wide / 2 + 0.1), r, r, 0.4, C.wire, pi, 0); };
+  for (let wx = tr.x0 + 0.8; wx < tr.x1 - 0.3; wx += 3.6) wheel(wx, tr.train ? 0.6 : 0.9);
+  if (tr.train) {
+    // A locomotive: boiler, cab, chimney and a plough in front.
+    box(P, x + 3, 0.5, z, 5.6, 2.3, wide * 0.72, C.post, pi, 0);
+    box(P, x + 0.9, 0.5, z, 1.8, 3.4, wide * 0.86, C.post, pi, 0);
+    box(P, x + 0.9, 2.6, z, 1.9, 0.8, wide * 0.7, C.wire, pi, 0);
+    box(P, x + 5, 2.8, z, 0.7, 1.3, 0.7, C.wire, pi, 0);
+    box(P, x + 6, 0.15, z, 0.5, 0.9, wide * 0.8, C.wire, pi, 0);
+    for (const wx of [x + 1, x + 2.8, x + 4.6]) wheel(wx, 1);
+    tr.chimney = [x + 5, 4.2];
+  } else {
+    // A cab: body, windscreen, bumper and an exhaust pipe.
+    box(P, x + 1.4, 0.5, z, 2.8, 2.5, wide * 0.9, C.post, pi, 0);
+    box(P, x + 2.55, 1.75, z, 0.6, 0.95, wide * 0.8, C.wire, pi, 0);
+    box(P, x + 2.9, 0.3, z, 0.35, 0.55, wide * 0.94, C.wire, pi, 0);
+    box(P, x + 0.3, 3, z + wide * 0.36, 0.25, 1.3, 0.25, C.wire, pi, 0);
+    wheel(x + 1.4, 1);
+  }
+  tr.front = x + (tr.train ? 6.3 : 3.1);
+}
+// The boxes of `list` moved by `dx`, as of pipeline `pi` (or their own if undefined).
+function shifted(out, list, dx, pi) {
+  for (let i = 0; i < list.length; i += STRIDE) {
+    out.push(list[i] + dx);
+    // The pipeline is replaced, but not in a letter, where the same number is its character.
+    for (let k = 1; k < STRIDE; k++) out.push(k === 9 && pi !== undefined && list[i + 10] !== 5 ? pi : list[i + k]);
+  }
+}
+function trucksBuild(old, trucks, first, t) {
+  if (first || !old || !old.trucks) return;
+  const gone = new Map((data.gone || []).map(g => [g.id, g.status]));
+  for (const tr of old.trucks) {
+    if (trucks.some(n => n.id === tr.id)) continue;
+    const status = gone.get(tr.id) || '';
+    leaving.push({ ...tr, cubes: old.S.slice(tr.s0, tr.s1), status, t0: t });
+    events.push({ type: 'left', x: tr.x1, z: tr.z, status, name: tr.name, train: tr.train });
+  }
+  for (const tr of trucks) {
+    if (old.trucks.some(o => o.id === tr.id)) continue;
+    tr.t0 = t;
+    events.push({ type: 'arrived', x: tr.x1, z: tr.z, name: tr.name, train: tr.train });
+  }
+}
+function trucksStep(now) {
+  leaving = still.matches ? [] : leaving.filter(tr => now - tr.t0 < 13000);
+  if (leaving.length) need = true;
+  for (const tr of scene.trucks) if (tr.t0 >= 0) {
+    if (now - tr.t0 > 4500 || still.matches) tr.t0 = -1;
+    need = true;
+  }
+}
+function trucksDraw(M, F, now) {
+  const lamp = (x, z, color) => { for (const side of [-1, 1]) box(M, x, 0.8, z + side * 2.2, 0.25, 0.4, 0.5, color, -1, 2); };
+  const white = [1, 1, 0.92];
+  for (const tr of scene.trucks) {
+    let dx = 0;
+    if (tr.t0 >= 0) {
+      // Backing in: fast at first, slow at the dock, with reversing lamps at the rear.
+      const k = clamp((now - tr.t0) / 4500, 0, 1);
+      dx = 170 * (1 - k) ** 3;
+      lamp(tr.x0 - 0.2 + dx, tr.z, white);
+    }
+    shifted(M, tr.parts, dx);
+    shifted(F, tr.frames, dx);
+  }
+  for (const tr of leaving) {
+    // A moment at the dock with the lamps on, then away, faster and faster.
+    const secs = (now - tr.t0) / 1000, dx = still.matches ? 9999 : 2.6 * Math.max(0, secs - 1) ** 2;
+    shifted(M, tr.parts, dx, -1);
+    shifted(M, tr.cubes, dx, -1);
+    shifted(F, tr.frames, dx, -1);
+    // White lamps for one that passed, red blinking ones for one that failed, none if it was canceled.
+    if (tr.status === 'success') for (const side of [-1, 1]) box(M, tr.x0 - 0.2 + dx, 0.8, tr.z + side * 2.2, 0.25, 0.4, 0.5, white, -1, 0);
+    else if (tr.status === 'failed') lamp(tr.x0 - 0.2 + dx, tr.z, C.failed);
+    if (tr.train) for (let i = 0; i < 6; i++) {
+      const age = (secs * 1.3 + i / 6) % 1, size = 0.4 + age * 1.2;
+      box(M, tr.chimney[0] + dx - age * (2 + secs), tr.chimney[1] + age * 5, tr.z, size, size, size, C.lane, -1, 0);
+    }
+  }
+}
+// What happened between the last reading and this one, in a sentence.
+function news() {
+  const count = type => events.filter(e => e.type === type).length, bits = [];
+  const say = (n, one, many) => { if (n) bits.push(n + ' ' + (n > 1 ? many : one)); };
+  say(count('runner'), 'job got a runner', 'jobs got a runner');
+  say(count('finished'), 'job finished', 'jobs finished');
+  say(count('failed'), 'job failed', 'jobs failed');
+  for (const e of events) {
+    if (e.type === 'arrived') bits.push(e.name + ' arrived');
+    if (e.type === 'left') bits.push(e.name + ' left' + (e.status ? ' (' + (e.status === 'success' ? 'passed' : e.status) + ')' : ''));
+  }
+  return bits.length ? 'Since the last reading: ' + bits.join(', ') + '.' : '';
+}
+
+// ---- The director: a camera that goes by itself to what matters most on the
+// floor and says what it is, for a screen on the wall (`T`, or `#tv` without
+// the panels). And the ride: the camera sits on a job and goes where it goes (`R`).
+// What it says is made of the same numbers as the signs.
+const TOUR_SECS = 9;
+let tour = null, ride = null;
+function stories() {
+  const P = scene.P, pools = scene.pools.filter(q => q.tags !== null), out = [];
+  const tags = q => q.tags || 'no tags', short = name => name.split(' ')[0];
+  const runs = pools.flatMap(q => q.r);
+  const lane = pools.filter(q => q.longest > 0).sort((a, b) => b.longest - a.longest)[0];
+  if (lane) out.push({ text: tags(lane) + ': ' + lane.waiting + ' waiting for a runner', target: [-LANE - 3, 1, lane.z0 + lane.wz / 2], dist: 24,
+    sub: 'The oldest has waited ' + dur(lane.longest) + (lane.wait != null ? '. Jobs that got one in the last hour waited ' + dur(lane.wait) : '') + '.' });
+  const late = runs.filter(j => j.slow).sort((a, b) => b.ran / b.usual - a.ran / a.usual)[0];
+  if (late) out.push({ text: short(late.name) + ' may be stuck', key: 'j' + late.id, dist: 13,
+    sub: 'Running for ' + dur(late.ran) + ', ' + (late.ran / late.usual).toFixed(1) + ' times its usual ' + dur(late.usual) + '. ' + late.p.name + ', ' + late.s.name + '.' });
+  const broken = P.filter(p => p.sum.failed).sort((a, b) => b.sum.failed - a.sum.failed)[0];
+  if (broken) out.push({ text: broken.name + ': ' + broken.sum.failed + ' failed job' + (broken.sum.failed > 1 ? 's' : ''), target: [scene.xDone + 2, 0.5, broken.z], dist: 15, pid: broken.id,
+    sub: num(broken.sum.done) + ' of ' + num(broken.sum.total) + ' jobs finished so far.' });
+  const big = runs.filter(j => j.usual && !j.slow).sort((a, b) => b.usual - a.usual)[0];
+  if (big) out.push({ text: short(big.name) + ', the largest job on the floor', key: 'j' + big.id, dist: 14,
+    sub: 'Usually ' + dur(big.usual) + ', and ' + dur(big.ran) + ' in. ' + big.p.name + ', ' + big.s.name + '.' });
+  const busy = pools.filter(q => q.r.length).sort((a, b) => b.r.length - a.r.length)[0];
+  if (busy) out.push({ text: tags(busy) + ': ' + busy.r.length + ' jobs running', target: [busy.cols * BAY / 2, 0, busy.z0 + busy.wz / 2], dist: Math.max(26, busy.cols * BAY * 0.6),
+    sub: 'The most seen running at once on these runners this week is ' + busy.peak + '.' });
+  const close = P.filter(p => p.sum.total > 20 && p.sum.done < p.sum.total).sort((a, b) => b.sum.done / b.sum.total - a.sum.done / a.sum.total)[0];
+  if (close) out.push({ text: close.name + ' is ' + Math.floor(100 * close.sum.done / close.sum.total) + '% done', target: [scene.xDone + 12, 1, close.z], dist: 30, pid: close.id, sub: close.facts });
+  if (runs.length) out.push({ text: 'The jobs that have run longest', pose: scene.views.board, sub: 'Click a line of the board to go to its job.' });
+  out.push({ text: P.length ? P.length + ' pipelines on the floor' : 'No pipeline is running', pose: scene.views.overview,
+    sub: P.length ? scene.total.running + ' jobs running, ' + scene.total.pending + ' waiting for a runner.' : 'The bays are those of the past week.' });
+  return out;
+}
+function caption(text, sub, foot) {
+  const el = $('caption'), lines = el.children, all = [text, sub, foot].join('\n');
+  if (caption.last === all) return;
+  caption.last = all;
+  el.hidden = !text;
+  [text, sub, foot].forEach((line, i) => { lines[i].textContent = line || ''; });
+}
+function tourNext(first) {
+  if (first || ++tour.i >= tour.list.length) Object.assign(tour, { list: stories(), i: 0 });
+  Object.assign(tour, { t: 0, from: { ...cam }, a0: 1.95 });
+  const st = tour.list[tour.i];
+  if (st.pid !== undefined || st.key) select(st.pid !== undefined ? st.pid : null, null);
+  else if (selected !== null) select(null, null);
+  caption(st.text, st.sub, 'Tour ' + (tour.i + 1) + ' of ' + tour.list.length + ' · ' + clock(Date.now() / 1000) + ' · any key or a click takes over');
+}
+function tourStart(tv) {
+  if (!scene) return;
+  if (fork.on) driveStop();
+  document.body.classList.toggle('tv', !!tv);
+  tour = { i: 0 };
+  ride = fly = null;
+  tourNext(true);
+}
+// A reading came in during the tour: it goes at once to what just happened,
+// a pool where jobs got a runner or a pipeline that is leaving, and then on.
+function tourCut() {
+  if (!tour) return;
+  const got = cranes.filter(c => c.queue.length).sort((a, b) => b.queue.length - a.queue.length)[0], left = leaving[leaving.length - 1];
+  let story = null;
+  if (left && performance.now() - left.t0 < 500) {
+    story = { text: left.name + ' is leaving', target: [left.x1 + 30, 1, left.z], dist: 42,
+      sub: left.status === 'success' ? 'The pipeline passed.' : left.status ? 'The pipeline ' + left.status + '.' : 'The pipeline has ended.' };
+  } else if (got) {
+    const n = events.filter(e => e.type === 'runner' && e.tags === got.tags).length;
+    if (n) story = { text: (got.tags === null ? 'tags not listed' : got.tags || 'no tags') + ': ' + n + ' job' + (n > 1 ? 's' : '') + ' got a runner', key: got.queue[0].key, dist: 17, sub: 'Just now. The crane is setting ' + (n > 1 ? 'them' : 'it') + ' down.' };
+  }
+  if (!story) return;
+  tour.list.splice(tour.i + 1, 0, story);
+  tourNext(false);
+}
+// Ends the tour or the ride, and says whether there was one.
+function takeOver() {
+  if (!tour && !ride) return false;
+  tour = ride = null;
+  document.body.classList.remove('tv');
+  caption();
+  if (location.hash === '#tour' || location.hash === '#tv') history.replaceState(null, '', location.pathname);
+  view();
+  return true;
+}
+function tourStep(dt) {
+  const st = tour.list[tour.i], job = st.key && items.get(st.key);
+  tour.t += dt;
+  let pose = st.pose;
+  if (!pose) {
+    const at = job ? job.now : st.target, a = tour.a0 + (still.matches ? 0 : tour.t * 0.06);
+    // The job of this stop has left the floor since: on to the next one.
+    if (!at) return tourNext(false);
+    pose = lookFrom([at[0] + Math.cos(a) * st.dist, at[1] + st.dist * 0.55 + 1, at[2] + Math.sin(a) * st.dist], [at[0], at[1] + 1, at[2]]);
+  }
+  const k = still.matches ? 1 : ease(Math.min(1, tour.t / 2)), from = tour.from;
+  const turn = Math.atan2(Math.sin(pose.yaw - from.yaw), Math.cos(pose.yaw - from.yaw));
+  for (const key of ['x', 'y', 'z', 'pitch']) cam[key] = from[key] + (pose[key] - from[key]) * k;
+  cam.yaw = from.yaw + turn * k;
+  if (tour.t > TOUR_SECS) tourNext(false);
+  if (!still.matches || tour.t <= dt) need = true;
+}
+// The camera stands on the job and can look around. It ends when the job is gone.
+function rideStart() {
+  const it = picked && picked.job && items.get(picked.key);
+  if (!it) return;
+  if (fork.on) driveStop();
+  tour = fly = null;
+  ride = it.key;
+  cam.pitch = Math.max(cam.pitch, -0.35);
+}
+function rideStep() {
+  const it = items.get(ride);
+  if (!it) {
+    ride = null;
+    return caption('This job is gone from the floor.', '', 'It finished, or its pipeline did.');
+  }
+  const v = it.now, j = it.job, x = v[0], y = v[1] + v[6] + v[4] + 1.7, z = v[2];
+  if (x !== cam.x || y !== cam.y || z !== cam.z) need = true;
+  cam.x = x; cam.y = y; cam.z = z;
+  caption('Riding ' + j.name.split(' ')[0], describe(it).lines[0] + '. ' + j.p.name + '.', 'Drag to look around · any other key gets off');
+}
+
+// ---- Input
+const keys = new Set(), pointers = new Map();
+// Whether somebody is looking: what moves only to look alive (a tail, a robot
+// at work) stops a minute after the last input, so that a tab that was left
+// open costs nothing. A tour is watched by its nature.
+let lastInput = performance.now();
+const awake = () => !!tour || performance.now() - lastInput < 60000;
+for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel']) {
+  addEventListener(type, () => { if (!awake()) need = true; lastInput = performance.now(); }, { capture: true, passive: true });
+}
+let moved = 0, last = 0;
+function pick(px, py) {
+  if (!basis || !scene) return null;
+  const d = ray(px, py);
+  let best = null, at = Infinity;
+  for (const it of items.values()) {
+    const v = it.now;
+    const t = hit(d, [v[0] - v[3] / 2, v[1] + v[6], v[2] - v[5] / 2], [v[0] + v[3] / 2, v[1] + v[6] + v[4], v[2] + v[5] / 2]);
+    if (t < at) { at = t; best = it; }
+  }
+  for (const p of scene.picks) {
+    const t = hit(d, p.lo, p.hi);
+    if (t < at) { at = t; best = p; }
+  }
+  return best;
+}
+function tip(e) {
+  const target = pointers.size ? null : pick(e.clientX, e.clientY), el = $('tip');
+  if (target !== hovered) need = true;
+  hovered = target;
+  el.hidden = !target;
+  if (!target) return;
+  fill(el, describe(target), false);
+  const w = el.offsetWidth, h = el.offsetHeight;
+  el.style.left = clamp(e.clientX + 14, 4, innerWidth - w - 4) + 'px';
+  el.style.top = clamp(e.clientY + 14, 4, innerHeight - h - 4) + 'px';
+}
+function step(forward, strafe, up) {
+  const { f, s } = basis || axes(), flat = Math.hypot(f[0], f[2]) || 1;
+  cam.x += f[0] / flat * forward + s[0] * strafe;
+  cam.z += f[2] / flat * forward + s[2] * strafe;
+  cam.y = clamp(cam.y + up, 0.8, 1500);
+  fly = null;
+  need = true;
+}
+canvas.addEventListener('pointerdown', e => {
+  if (tour) takeOver();
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
+  moved = 0;
+  canvas.classList.add('drag');
+  canvas.focus();
+});
+canvas.addEventListener('pointermove', e => {
+  const was = pointers.get(e.pointerId);
+  if (!was) return tip(e);
+  const dx = e.clientX - was[0], dy = e.clientY - was[1];
+  moved += Math.abs(dx) + Math.abs(dy);
+  if (pointers.size === 1) {
+    // Dragging pulls the view along, as on a map.
+    cam.yaw -= dx * 0.004;
+    cam.pitch = clamp(cam.pitch + dy * 0.004, -1.55, 1.2);
+    fly = null;
+  } else {
+    // Two fingers: move over the floor, and apart or together to go nearer or further.
+    const other = [...pointers].find(([id]) => id !== e.pointerId)[1];
+    const before = Math.hypot(was[0] - other[0], was[1] - other[1]), after = Math.hypot(e.clientX - other[0], e.clientY - other[1]);
+    const scale = Math.max(cam.y, 4) / 400;
+    step(dy * scale / 2 + (after - before) * scale, -dx * scale / 2, 0);
+  }
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
+  need = true;
+});
+const release = e => {
+  if (!pointers.delete(e.pointerId)) return;
+  canvas.classList.toggle('drag', pointers.size > 0);
+  if (e.type === 'pointerup' && moved < 6 && !pointers.size) {
+    const target = pick(e.clientX, e.clientY);
+    // A line of the board leads to the job it is about.
+    const job = target && target.jump && items.get(target.jump);
+    if (job) {
+      const v = job.now;
+      goTo(lookFrom([v[0] - 7, v[1] + 6, v[2] + 9], [v[0], v[1] + v[4] / 2, v[2]]));
+    }
+    if (!target) select(null, null);
+    else select(scene.P[target.pi] ? scene.P[target.pi].id : null, job || target);
+  }
+};
+canvas.addEventListener('pointerup', release);
+canvas.addEventListener('pointercancel', release);
+canvas.addEventListener('pointerleave', () => { $('tip').hidden = true; if (hovered) { hovered = null; need = true; } });
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  takeOver();
+  // Towards what is under the pointer, by a part of the way there.
+  const d = ray(e.clientX, e.clientY), down = d[1] < -0.02 ? cam.y / -d[1] : 200;
+  const go = clamp(down, 3, 600) * clamp(-e.deltaY / 600, -0.5, 0.5);
+  cam.x += d[0] * go; cam.z += d[2] * go;
+  cam.y = clamp(cam.y + d[1] * go, 0.8, 1500);
+  fly = null;
+  need = true;
+}, { passive: false });
+// Whether a key is for the floor: not while typing, and after a click on a
+// button, which keeps the focus, all but the keys that press the button again.
+const onFloor = e => e.target === canvas || e.target === document.body ||
+  (!!e.target.closest('button, a, summary') && e.key !== ' ' && e.key !== 'Enter');
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (k === 'Shift') return;
+  if (k === '?' && onFloor(e)) return void ($('keys').hidden = !$('keys').hidden);
+  if (k === 'Escape') $('keys').hidden = true;
+  if (k === 'n' && onFloor(e)) return toggleNight();
+  if (k === 'm' && onFloor(e)) return toggleSound();
+  if (k === 'p' && onFloor(e)) return savePostcard();
+  if ((k === ',' || k === '.') && onFloor(e)) {
+    const now = replay < 0 ? seen.length - 1 : replay;
+    return replayShow(now + (k === ',' ? -1 : 1), k === ',');
+  }
+  if (k === '/' && onFloor(e)) { e.preventDefault(); return findOpen(); }
+  if (k === 'f' && onFloor(e)) return toggleDrive();
+  if (k === 'h' && fork.on && onFloor(e)) return forkHonk();
+  if (k === 'Escape' && find.open) return findClose();
+  if (k === 'Escape' && fork.on) return driveStop();
+  const was = takeOver();
+  if (k === 'Escape') return was || select(null, null);
+  if (!onFloor(e)) return;
+  if (k === 't' && !was) return tourStart(false);
+  if (k === 'r' && !was) return rideStart();
+  if ('wasdqe'.includes(k) || k.startsWith('Arrow') || k === ' ') {
+    keys.add(k);
+    e.preventDefault();
+  }
+});
+addEventListener('keyup', e => keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
+addEventListener('blur', () => keys.clear());
+function walk(dt, fast) {
+  if (fork.on || !keys.size) return;
+  const has = (...names) => names.some(k => keys.has(k));
+  // Faster the higher up, so that crossing the floor takes about as long from anywhere.
+  const speed = clamp(cam.y * 1.2, 8, 300) * (fast ? 3.5 : 1) * dt;
+  const turn = has('ArrowRight') - has('ArrowLeft');
+  cam.yaw += turn * 1.6 * dt;
+  step((has('w', 'ArrowUp') - has('s', 'ArrowDown')) * speed, (has('d') - has('a')) * speed, (has('e', ' ') - has('q')) * speed * 0.7);
+}
+let shift = false;
+for (const type of ['keydown', 'keyup']) addEventListener(type, e => { shift = e.shiftKey; });
+
+// ---- Sound: zero-asset procedural Web Audio warehouse soundscape & spatialized
+// foley. Strictly muted until opted in (M or Sound button).
+const snd = { on: false, ac: null, master: null, noise: null, hum1: null, hum2: null, humGain: null, lastFlap: 0 };
+function soundInit() {
+  if (snd.ac) return true;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return false;
+  const ac = snd.ac = new AC();
+  const master = snd.master = ac.createGain();
+  master.gain.value = 0;
+  master.connect(ac.destination);
+  // Reusable 1 s white-noise buffer for pneumatic hisses, flap clacks, and steam.
+  const buf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate), ch = buf.getChannelData(0);
+  for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+  snd.noise = buf;
+  // Soft ambient hall hum (pitch scales gently with scene.total.running).
+  const humGain = snd.humGain = ac.createGain();
+  humGain.gain.value = 0.04;
+  const lp = ac.createBiquadFilter();
+  lp.type = 'lowpass'; lp.frequency.value = 180;
+  humGain.connect(lp); lp.connect(master);
+  const mk = (type, f, g) => {
+    const o = ac.createOscillator(), gn = ac.createGain();
+    o.type = type; o.frequency.value = f; gn.gain.value = g;
+    o.connect(gn); gn.connect(humGain); o.start();
+    return o;
+  };
+  snd.hum1 = mk('sine', 56, 0.7);
+  snd.hum2 = mk('triangle', 112.4, 0.28);
+  return true;
+}
+function toggleSound() {
+  if (!snd.on) {
+    if (!soundInit()) return;
+    if (snd.ac.state === 'suspended') snd.ac.resume();
+    snd.on = true;
+    snd.master.gain.setTargetAtTime(0.55, snd.ac.currentTime, 0.08);
+  } else {
+    snd.on = false;
+    if (snd.ac) {
+      snd.master.gain.setTargetAtTime(0, snd.ac.currentTime, 0.04);
+      setTimeout(() => { if (!snd.on && snd.ac && snd.ac.state === 'running') snd.ac.suspend(); }, 180);
+    }
+  }
+  const btn = $('sound');
+  if (btn) btn.classList.toggle('on', snd.on);
+}
+function soundPanner(x, z, keepSec) {
+  const p = snd.ac.createPanner();
+  p.panningModel = 'equalpower';
+  p.distanceModel = 'inverse';
+  p.refDistance = 26; p.maxDistance = 520; p.rolloffFactor = 0.85;
+  if (p.positionX) { p.positionX.value = x; p.positionY.value = 1.5; p.positionZ.value = z; }
+  else p.setPosition(x, 1.5, z);
+  p.connect(snd.master);
+  setTimeout(() => { try { p.disconnect(); } catch {} }, Math.ceil((keepSec || 3.5) * 1000));
+  return p;
+}
+function soundTone(dest, type, f0, f1, at, dur, vol) {
+  const ac = snd.ac, o = ac.createOscillator(), g = ac.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, at);
+  if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), at + dur);
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.linearRampToValueAtTime(vol, at + Math.min(0.015, dur * 0.2));
+  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  o.connect(g); g.connect(dest);
+  o.onended = () => { o.disconnect(); g.disconnect(); };
+  o.start(at); o.stop(at + dur + 0.02);
+}
+function soundNoise(dest, freq, q, at, dur, vol) {
+  const ac = snd.ac, src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  src.buffer = snd.noise;
+  f.type = 'bandpass'; f.frequency.setValueAtTime(freq, at); f.Q.value = q;
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.linearRampToValueAtTime(vol, at + Math.min(0.01, dur * 0.2));
+  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  src.connect(f); f.connect(g); g.connect(dest);
+  src.onended = () => { src.disconnect(); f.disconnect(); g.disconnect(); };
+  src.start(at); src.stop(at + dur + 0.02);
+}
+function soundHorn(x, z, low) {
+  if (!snd.on || !snd.ac) return;
+  const at = snd.ac.currentTime + 0.01, p = soundPanner(x, z);
+  const f1 = low ? 220 : 330, f2 = low ? 262 : 415;
+  soundTone(p, 'sawtooth', f1, f1 * 0.99, at, 0.26, 0.12);
+  soundTone(p, 'sawtooth', f2, f2 * 0.99, at, 0.26, 0.11);
+}
+function soundWhistle(x, z, at) {
+  const p = soundPanner(x, z);
+  for (const [off, len] of [[0, 0.62], [0.76, 0.38]]) {
+    for (const f of [466, 587, 698]) soundTone(p, 'triangle', f, f * 0.985, at + off, len, 0.09);
+    soundNoise(p, 1600, 3.0, at + off, len, 0.05);
+  }
+}
+function soundMeow(x, z) {
+  if (!snd.on || !snd.ac) return;
+  const ac = snd.ac, at = ac.currentTime + 0.01, p = soundPanner(x, z);
+  const o = ac.createOscillator(), f = ac.createBiquadFilter(), g = ac.createGain();
+  o.type = 'triangle';
+  o.frequency.setValueAtTime(520, at);
+  o.frequency.exponentialRampToValueAtTime(960, at + 0.11);
+  o.frequency.exponentialRampToValueAtTime(470, at + 0.34);
+  f.type = 'bandpass'; f.Q.value = 3.2;
+  f.frequency.setValueAtTime(1150, at);
+  f.frequency.exponentialRampToValueAtTime(1750, at + 0.12);
+  f.frequency.exponentialRampToValueAtTime(860, at + 0.34);
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.linearRampToValueAtTime(0.24, at + 0.04);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + 0.36);
+  o.connect(f); f.connect(g); g.connect(p);
+  o.start(at); o.stop(at + 0.38);
+}
+function soundFlap(x, z) {
+  if (!snd.on || !snd.ac || still.matches) return;
+  const now = performance.now();
+  if (now - snd.lastFlap < 70) return;
+  snd.lastFlap = now;
+  soundNoise(soundPanner(x, z), 2600 + Math.random() * 600, 4.5, snd.ac.currentTime, 0.018, 0.07);
+}
+function soundEvents(list) {
+  if (!snd.on || !snd.ac || !list || !list.length) return;
+  const now = snd.ac.currentTime + 0.03;
+  const cap = (arr, max) => arr.length <= max ? arr : arr.filter((_, i) => i % Math.ceil(arr.length / max) === 0).slice(0, max);
+  const runners = cap(list.filter(e => e.type === 'runner'), 14);
+  const finished = cap(list.filter(e => e.type === 'finished'), 18);
+  const failed = cap(list.filter(e => e.type === 'failed'), 10);
+  const arrived = cap(list.filter(e => e.type === 'arrived'), 4);
+  const left = cap(list.filter(e => e.type === 'left'), 4);
+  runners.forEach((e, i) => {
+    const at = now + i * (1.8 / Math.max(1, runners.length)) + Math.random() * 0.04;
+    const p = soundPanner(e.x, e.z);
+    soundNoise(p, 2400, 2.5, at, 0.04, 0.08);
+    soundTone(p, 'sine', 520, 195, at + 0.015, 0.06, 0.14);
+  });
+  finished.forEach((e, i) => {
+    const at = now + i * (2.4 / Math.max(1, finished.length)) + Math.random() * 0.05;
+    // Size 0.45 (zlib) -> high bright ping; size 2.6 (llvm) -> deep resonant gong.
+    const u = clamp((e.size - 0.45) / 2.15, 0, 1);
+    const freq = 1120 * Math.pow(0.16, u);
+    const tail = 0.28 + u * 1.25;
+    const p = soundPanner(e.x, e.z, (at - snd.ac.currentTime) + tail + 0.5);
+    soundTone(p, 'sine', freq, freq, at, tail, 0.15);
+    soundTone(p, 'sine', freq * 1.498, freq * 1.498, at + 0.045, tail * 0.85, 0.10);
+    if (u > 0.55) soundTone(p, 'triangle', freq * 2.51, freq * 2.49, at, tail * 0.6, 0.05);
+  });
+  failed.forEach((e, i) => {
+    const at = now + i * 0.22;
+    const p = soundPanner(e.x, e.z);
+    const kind = failKind(e.reason || '');
+    if (kind === 'infra') {
+      // Heavy electrical breaker trip + power-down thud.
+      soundTone(p, 'sawtooth', 120, 42, at, 0.28, 0.18);
+      soundNoise(p, 700, 1.8, at, 0.09, 0.14);
+    } else if (kind === 'time') {
+      // Hollow hourglass double-tick.
+      soundTone(p, 'sine', 740, 720, at, 0.11, 0.12);
+      soundTone(p, 'sine', 520, 505, at + 0.14, 0.14, 0.12);
+    } else {
+      // Script failure: crisp metallic crate-split clatter.
+      soundNoise(p, 1900, 2.2, at, 0.11, 0.15);
+      soundTone(p, 'triangle', 340, 140, at, 0.16, 0.16);
+    }
+  });
+  arrived.forEach((e, i) => {
+    const at = now + i * 0.35, p = soundPanner(e.x, e.z);
+    if (e.train) {
+      soundNoise(p, 900, 1.5, at, 0.35, 0.11);
+      soundNoise(p, 750, 1.5, at + 0.45, 0.3, 0.09);
+    } else {
+      for (let b = 0; b < 3; b++) soundTone(p, 'sine', 880, 880, at + b * 0.42, 0.09, 0.08);
+    }
+  });
+  left.forEach((e, i) => {
+    const at = now + 0.4 + i * 0.5;
+    if (e.train) soundWhistle(e.x, e.z, at);
+    else if (e.status === 'success') { const p = soundPanner(e.x, e.z); soundTone(p, 'sawtooth', 330, 327, at, 0.26, 0.11); soundTone(p, 'sawtooth', 415, 412, at, 0.26, 0.10); }
+    else if (e.status === 'failed') { const p = soundPanner(e.x, e.z); soundTone(p, 'sawtooth', 220, 216, at, 0.32, 0.11); }
+  });
+}
+function soundStep(blinkEdge) {
+  if (!snd.on || !snd.ac || !scene) return;
+  const ac = snd.ac, l = ac.listener, b = basis || axes();
+  const camKey = cam.x.toFixed(1) + ',' + cam.y.toFixed(1) + ',' + cam.z.toFixed(1) + ',' + cam.yaw.toFixed(2) + ',' + cam.pitch.toFixed(2);
+  if (camKey !== snd.camKey) {
+    snd.camKey = camKey;
+    if (l.positionX) {
+      l.positionX.value = cam.x; l.positionY.value = cam.y; l.positionZ.value = cam.z;
+      l.forwardX.value = b.f[0]; l.forwardY.value = b.f[1]; l.forwardZ.value = b.f[2];
+      l.upX.value = b.u[0]; l.upY.value = b.u[1]; l.upZ.value = b.u[2];
+    } else {
+      l.setPosition(cam.x, cam.y, cam.z);
+      l.setOrientation(b.f[0], b.f[1], b.f[2], b.u[0], b.u[1], b.u[2]);
+    }
+  }
+  const runN = scene.total.running || 0, humKey = runN + ',' + Math.round(cam.y / 5);
+  if (humKey !== snd.humKey) {
+    snd.humKey = humKey;
+    const baseF = 52 + Math.min(28, runN * 0.06);
+    snd.hum1.frequency.setTargetAtTime(baseF, ac.currentTime, 0.3);
+    snd.hum2.frequency.setTargetAtTime(baseF * 2.005, ac.currentTime, 0.3);
+    const alt = clamp(1 - (cam.y - 25) / 180, 0.18, 1);
+    snd.humGain.gain.setTargetAtTime((runN ? 0.045 : 0.012) * alt, ac.currentTime, 0.2);
+  }
+  if (board.busy) soundFlap(board.x, board.z);
+  // Conveyor roller clatter at the trunk whenever finished/failed parcels ride the belts.
+  if (!still.matches && performance.now() - (snd.lastBelt || 0) > 135) {
+    let nBelt = 0, zSum = 0;
+    const tNow = performance.now();
+    for (const it of items.values()) if (it.belt && it.t0 >= 0 && tNow >= it.t0) { nBelt++; zSum += it.now[2]; }
+    if (nBelt) {
+      snd.lastBelt = tNow;
+      const p = soundPanner(scene.xDone - APRON + 5, zSum / nBelt);
+      const vol = Math.min(0.11, 0.025 + nBelt * 0.004);
+      soundNoise(p, 1150 + Math.random() * 250, 3.5, ac.currentTime, 0.045, vol);
+      soundTone(p, 'triangle', 165, 130, ac.currentTime, 0.05, vol * 0.7);
+    }
+  }
+  // Subtle proximity radar ping when flying close to a blinking slow beacon.
+  if (blinkEdge && !still.matches) {
+    let best = null, bd2 = 28 * 28;
+    for (const it of items.values()) {
+      if (!it.beacon) continue;
+      const dx = it.now[0] - cam.x, dz = it.now[2] - cam.z, d2 = dx * dx + dz * dz;
+      if (d2 < bd2) { bd2 = d2; best = it; }
+    }
+    if (best) soundTone(soundPanner(best.now[0], best.now[2]), 'sine', 1040, 990, ac.currentTime, 0.055, 0.05);
+  }
+}
+
+// ---- Forklift: a nimble voxel forklift you can drive across the floor (F).
+// Purely a toy: bumped crates wobble gently and settle straight back; the forks
+// slide under boxes but can never move real CI state.
+const fork = { on: false, x: -2, z: 0, yaw: 0, speed: 0, steer: 0, lift: 0.12, honkT: -9999, hop: 0, hopV: 0 };
+let wobActive = false;
+function wobPos(it, now) {
+  if (!it.wob) return it.now;
+  const age = (now - it.wob.t0) / 1000;
+  if (age > 0.85 || still.matches) { it.wob = null; return it.now; }
+  wobActive = true;
+  const s = Math.exp(-age * 5.2) * Math.sin(age * 28);
+  const v = it.now;
+  return [v[0] + it.wob.dx * s, v[1], v[2] + it.wob.dz * s, v[3], v[4], v[5], v[6]];
+}
+function driveStart() {
+  if (!scene) return;
+  takeOver();
+  fly = null;
+  fork.on = true;
+  fork.x = clamp(cam.x, (scene.xStaged || -40) - 20, (scene.xDone || 60) + 30);
+  fork.z = clamp(cam.z, -(scene.half || 40), scene.half || 40);
+  if (cam.y > 18) {
+    const lastPool = scene.pools && scene.pools[scene.pools.length - 1];
+    fork.x = -LANE / 2;
+    fork.z = lastPool ? lastPool.z0 + lastPool.wz + 2.2 : 14;
+    fork.yaw = -Math.PI / 2;
+  } else {
+    fork.yaw = cam.yaw;
+  }
+  fork.speed = 0; fork.steer = 0; fork.lift = 0.14; fork.startT = performance.now(); fork.hintOn = true;
+  const btn = $('drive');
+  if (btn) btn.classList.add('on');
+  caption('Driving forklift', 'W S drive · A D steer · Q E forks · H honk · F exit', '');
+  need = true;
+}
+function driveStop() {
+  if (!fork.on) return;
+  fork.on = false; fork.speed = 0; fork.hintOn = false;
+  const btn = $('drive');
+  if (btn) btn.classList.remove('on');
+  caption();
+  need = true;
+}
+function toggleDrive() { fork.on ? driveStop() : driveStart(); }
+function forkHonk() {
+  fork.honkT = performance.now();
+  soundHorn(fork.x, fork.z, false);
+  if (typeof catStartle === 'function' && catStartle(fork.x, fork.z)) soundMeow(cat.x, cat.z);
+  need = true;
+}
+function forkStep(dt, fast, now) {
+  if (wobActive) { wobActive = false; need = true; }
+  if (!fork.on) return;
+  if (fork.hintOn && now - fork.startT > 3500) { fork.hintOn = false; caption(); }
+  const has = (...names) => names.some(k => keys.has(k));
+  const accel = (has('w', 'ArrowUp') ? 1 : 0) - (has('s', 'ArrowDown') ? 1 : 0);
+  const turn = (has('d', 'ArrowRight') ? 1 : 0) - (has('a', 'ArrowLeft') ? 1 : 0);
+  const liftDir = (has('e', ' ') ? 1 : 0) - (has('q') ? 1 : 0);
+  const maxV = fast ? 22 : 12;
+  if (accel) fork.speed = clamp(fork.speed + accel * (fast ? 34 : 22) * dt, -maxV * 0.55, maxV);
+  else fork.speed *= Math.exp(-5.5 * dt);
+  if (Math.abs(fork.speed) < 0.05 && !accel) fork.speed = 0;
+  const dir = fork.speed >= -0.2 ? 1 : -1;
+  const turnRate = (Math.abs(fork.speed) > 0.3 ? 1.95 : 1.1) * dir;
+  fork.yaw += turn * turnRate * dt;
+  fork.steer += (turn - fork.steer) * Math.min(1, dt * 10);
+  const cos = Math.cos(fork.yaw), sin = Math.sin(fork.yaw);
+  fork.x += cos * fork.speed * dt;
+  fork.z += sin * fork.speed * dt;
+  // Suspension hop when crossing the 0.32 m conveyor belts on the east apron.
+  if (fork.hop > 0 || fork.hopV > 0) {
+    fork.hop += fork.hopV * dt;
+    fork.hopV -= 18 * dt;
+    if (fork.hop <= 0) { fork.hop = 0; fork.hopV = 0; }
+  } else if (Math.abs(fork.speed) > 1.2 && !still.matches && scene) {
+    const trunk = scene.xDone - APRON + 5;
+    const hitBelt = Math.abs(fork.x - trunk) < 0.75
+      || (fork.x > trunk - 0.5 && fork.x < scene.xDone + 20 && scene.P.some(p => p.beltZ !== undefined && Math.abs(fork.z - p.beltZ) < 0.65))
+      || (fork.x > 0 && fork.x < trunk + 0.5 && scene.pools.some(q => q.beltZ !== undefined && Math.abs(fork.z - q.beltZ) < 0.65));
+    if (hitBelt) {
+      fork.hopV = 2.6;
+      fork.speed *= 0.86;
+      if (snd.on && snd.ac) soundTone(soundPanner(fork.x, fork.z), 'triangle', 145, 62, snd.ac.currentTime, 0.09, 0.14);
+    }
+  }
+  if (accel && Math.abs(fork.speed) > 1.8 && !still.matches && Math.random() < dt * 18) {
+    const side = Math.random() < 0.5 ? -0.52 : 0.52;
+    sparks.push({ x: fork.x - cos * 0.65 - sin * side, y: 0.08, z: fork.z - sin * 0.65 + cos * side,
+      vx: -cos * fork.speed * 0.12 + (Math.random() - 0.5) * 0.6, vy: 0.5 + Math.random() * 0.5, vz: -sin * fork.speed * 0.12 + (Math.random() - 0.5) * 0.6,
+      s: 0.18, life: 0.55, t0: now, col: C.post, g: 0.4, kind: 0 });
+  }
+  fork.lift = clamp(fork.lift + liftDir * 1.9 * dt, 0.08, 2.35);
+  // Gentle bump wobble against grounded crates (and stubborn shudder if trying to lift one).
+  const tipX = fork.x + cos * 1.35, tipZ = fork.z + sin * 1.35;
+  if (Math.abs(fork.speed) > 0.4 || liftDir > 0) {
+    for (const it of items.values()) {
+      const v = it.now;
+      if (v[1] > 0.3 || v[6] > 0.4) continue;
+      const dx = v[0] - tipX, dz = v[2] - tipZ, rad = Math.max(v[3], v[5]) * 0.5 + 0.58;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < rad * rad) {
+        const d = Math.sqrt(d2) || 1;
+        const mag = clamp(Math.abs(fork.speed) * 0.025 + (liftDir > 0 ? 0.14 : 0.06), 0.06, 0.22);
+        it.wob = { dx: dx / d * mag, dz: dz / d * mag, t0: now };
+        wobActive = true;
+        if (Math.abs(fork.speed) > 1.5 && liftDir <= 0) fork.speed *= 0.65;
+      }
+    }
+  }
+  // Third-person chase camera behind the forklift; rests when parked and settled.
+  const tx = fork.x - cos * 6.4, ty = 3.3, tz = fork.z - sin * 6.4;
+  const want = lookFrom([tx, ty, tz], [fork.x + cos * 2.8, 1.05, fork.z + sin * 2.8]);
+  const a = still.matches ? 1 : 1 - Math.exp(-8.5 * dt);
+  const dyaw = Math.atan2(Math.sin(want.yaw - cam.yaw), Math.cos(want.yaw - cam.yaw));
+  const err = Math.abs(want.x - cam.x) + Math.abs(want.y - cam.y) + Math.abs(want.z - cam.z) + Math.abs(dyaw) + Math.abs(want.pitch - cam.pitch);
+  if (err > 0.005 || accel || turn || liftDir || fork.speed || fork.hop || fork.hopV || now - fork.honkT < 350) {
+    cam.x += (want.x - cam.x) * a;
+    cam.y += (want.y - cam.y) * a;
+    cam.z += (want.z - cam.z) * a;
+    cam.yaw += dyaw * a;
+    cam.pitch += (want.pitch - cam.pitch) * a;
+    need = true;
+  }
+}
+function forkDraw(M, now) {
+  if (!fork.on) return;
+  const cos = Math.cos(fork.yaw), sin = Math.sin(fork.yaw);
+  const tilt = clamp(fork.steer * fork.speed * 0.014, -0.18, 0.18);
+  const put = (lx, ly, lz, sx, sy, sz, col, kind = 0) => {
+    const lzRoll = lz + tilt * ly * 0.55;
+    box(M, fork.x + cos * lx - sin * lzRoll, ly + fork.hop, fork.z + sin * lx + cos * lzRoll, sx, sy, sz, col, -1, kind);
+  };
+  // Ground contact shadow + 4 wheels.
+  box(M, fork.x, 0.005, fork.z, 2.2, 0.006, 2.2, C.floor, -1, 4);
+  for (const lx of [-0.55, 0.52]) for (const lz of [-0.54, 0.54]) put(lx, 0.0, lz, 0.34, 0.36, 0.34, C.wire);
+  // Compact chassis + rear counterweight (neutral warehouse steel + warm lights).
+  for (const lx of [-0.55, 0.0, 0.45]) for (const lz of [-0.28, 0.28]) put(lx, 0.24, lz, 0.52, 0.44, 0.52, C.post);
+  for (const lz of [-0.28, 0.28]) put(-0.78, 0.34, lz, 0.44, 0.62, 0.52, C.wire);
+  // Seat & steering column.
+  put(-0.12, 0.68, 0, 0.44, 0.22, 0.48, C.wire);
+  put(0.32, 0.68, 0, 0.16, 0.46, 0.16, C.wire);
+  // Overhead safety roll-cage + roof canopy + subtle roof lamp.
+  for (const lx of [-0.62, 0.46]) for (const lz of [-0.46, 0.46]) put(lx, 0.68, lz, 0.09, 1.38, 0.09, C.wire);
+  for (const lx of [-0.34, 0.18]) for (const lz of [-0.25, 0.25]) put(lx, 2.04, lz, 0.54, 0.08, 0.52, C.post);
+  const flash = now - fork.honkT < 280;
+  put(-0.56, 2.12, 0, 0.18, 0.16, 0.18, C.slow, 6);
+  // Twin warm headlights at the front corners.
+  const head = flash ? [1.2, 1.15, 0.95] : [1.0, 0.96, 0.84];
+  for (const lz of [-0.36, 0.36]) put(0.76, 0.64, lz, 0.16, 0.16, 0.16, head, 6);
+  // Twin mast rails + rising carriage + articulated twin forks (built from aligned segments).
+  const mastH = Math.max(2.35, fork.lift + 0.85);
+  for (const lz of [-0.34, 0.34]) put(0.84, 0.18, lz, 0.12, mastH, 0.12, C.wire);
+  put(0.86, fork.lift + 0.06, 0, 0.14, 0.32, 0.78, C.wire);
+  for (const lz of [-0.26, 0.26]) for (let s = 0; s < 5; s++) {
+    put(1.02 + s * 0.22, fork.lift, lz, 0.24, 0.07, 0.16, C.post);
+  }
+}
+
+// ---- Search (/): live package/stack/tag filter with glowing vertical locator
+// spires strictly in each matching crate's own state color. Zero floor text.
+const find = { open: false, q: '', list: [], idx: -1 };
+function findUpdate() {
+  const tokens = find.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  find.list = [];
+  if (tokens.length) {
+    for (const it of items.values()) {
+      if (!it.job || it.kind === 'gone') continue;
+      const j = it.job;
+      const pool = scene && scene.pools && scene.pools.find(q => q.tags === it.tags);
+      const above = it.kind === 'wait' && pool && pool.wait != null && j.waited > pool.wait;
+      const hay = (j.name + ' ' + (j.s.name || '') + ' ' + (it.tags || '') + ' ' + j.p.name + ' ' + it.kind + (j.slow ? ' slow' : '') + (above ? ' above' : '')).toLowerCase();
+      if (tokens.every(tk => hay.includes(tk))) find.list.push(it);
+    }
+  }
+  if (find.idx >= find.list.length) find.idx = find.list.length ? 0 : -1;
+  const el = $('findN');
+  if (el) el.textContent = tokens.length ? (find.list.length ? find.list.length + ' match' + (find.list.length > 1 ? 'es' : '') + ' · Enter to fly' : 'no match') : '';
+  need = true;
+}
+function findFly(stepDir) {
+  if (!find.list.length) return;
+  find.idx = (find.idx + (stepDir || 1) + find.list.length) % find.list.length;
+  const it = find.list[find.idx], v = it.now;
+  if (fork.on) driveStop();
+  takeOver();
+  select(scene.P[it.pi] ? scene.P[it.pi].id : null, it);
+  goTo(lookFrom([v[0] - 8, v[1] + v[6] + 7, v[2] + 10], [v[0], v[1] + v[6] + v[4] / 2, v[2]]));
+}
+function findOpen() {
+  find.open = true;
+  $('find').hidden = false;
+  const inp = $('findIn');
+  inp.focus(); inp.select();
+  findUpdate();
+}
+function findClose() {
+  find.open = false; find.q = ''; find.list = []; find.idx = -1;
+  $('findIn').value = ''; $('findN').textContent = '';
+  $('find').hidden = true;
+  canvas.focus();
+  need = true;
+}
+function findDraw(M, F) {
+  if (!find.list.length) return;
+  const sc = clamp(cam.y / 65, 0.85, 2.4);
+  find.list.forEach((it, i) => {
+    const v = it.now, top = v[1] + v[6] + Math.max(v[4], it.cage || 0);
+    const active = i === find.idx;
+    const h = active ? 18 : 13, w = (active ? 0.22 : 0.14) * sc, cap = (active ? 0.95 : 0.65) * sc;
+    box(M, v[0], top, v[2], w, h, w, it.color, -1, 6);
+    box(M, v[0], top + h, v[2], cap, cap, cap, it.color, -1, 6);
+    if (active) box(F, v[0], v[1] + v[6], v[2], v[3] + 0.24, v[4] + 0.24, v[5] + 0.24, C.ink, -1, 0);
+  });
+}
+
+// ---- Postcard (P): draws WebGL + 2D labels + an honest timestamped caption
+// strip into a PNG download. No preserveDrawingBuffer needed.
+function postcardCanvas() {
+  if (!scene) return null;
+  draw(frame.blink);
+  const out = document.createElement('canvas');
+  out.width = canvas.width; out.height = canvas.height;
+  const g = out.getContext('2d'), w = out.width, h = out.height;
+  g.drawImage(canvas, 0, 0);
+  const ratio = w / Math.max(1, canvas.clientWidth), bar = Math.round(38 * ratio);
+  g.fillStyle = night ? 'rgba(6, 9, 16, 0.88)' : darkQuery.matches ? 'rgba(13, 17, 23, 0.86)' : 'rgba(246, 248, 250, 0.9)';
+  g.fillRect(0, h - bar, w, bar);
+  g.fillStyle = T.ink;
+  const pad = Math.round(14 * ratio), fs = Math.round(13 * ratio);
+  g.font = '600 ' + fs + 'px system-ui, sans-serif';
+  g.textBaseline = 'middle';
+  const focus = picked ? describe(picked).title
+    : find.open && find.q.trim() ? 'search "' + find.q.trim() + '" (' + find.list.length + ')'
+    : selected !== null && scene.P.find(p => p.id === selected) ? scene.P.find(p => p.id === selected).name
+    : (location.hash.slice(1) || (fork.on ? 'forklift' : 'overview'));
+  g.textAlign = 'left';
+  g.fillText('CI floor: ' + data.repo + ' · ' + focus, pad, h - bar / 2);
+  const t = scene.total, stamp = t.newest ? clock(t.newest) : clock(Date.now() / 1000);
+  const right = scene.P.length + ' pipelines · ' + t.running + ' running · ' + t.pending + ' waiting · ' + (replay >= 0 ? 'replay ' : 'as of ') + stamp;
+  g.fillStyle = T.dim;
+  g.font = fs + 'px system-ui, sans-serif';
+  g.textAlign = 'right';
+  g.fillText(right, w - pad, h - bar / 2);
+  return out;
+}
+function savePostcard() {
+  const out = postcardCanvas();
+  if (!out) return;
+  if (snd.on && snd.ac) soundNoise(snd.master, 3400, 3.0, snd.ac.currentTime, 0.035, 0.08);
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+  out.toBlob(blob => {
+    if (!blob) return;
+    const a = document.createElement('a'), url = URL.createObjectURL(blob);
+    a.href = url; a.download = 'ci-floor-' + stamp + '.png';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }, 'image/png');
+}
+
+// ---- Sparks: 100%-stack completion voxel fountains + forklift wheel dust.
+// Strictly honest real events; no steam on slow/big boxes (smoke = runner fail).
+let sparks = [], sparksSeen = null, sparksChimed = 0;
+const prevStackDone = new Map();
+function sparksBeginBuild() { sparksSeen = new Set(); sparksChimed = 0; }
+function sparksEndBuild() {
+  if (!sparksSeen) return;
+  for (const k of prevStackDone.keys()) if (!sparksSeen.has(k)) prevStackDone.delete(k);
+}
+function sparksCheckStack(key, done, total, x, y, z, first) {
+  if (sparksSeen) sparksSeen.add(key);
+  const was = prevStackDone.get(key);
+  prevStackDone.set(key, done);
+  if (first || total <= 0 || was === undefined || was >= total || done < total) return;
+  if (snd.on && snd.ac && sparksChimed < 2) {
+    sparksChimed++;
+    const p = soundPanner(x, z, 2.0), at = snd.ac.currentTime + 0.02 + (sparksChimed - 1) * 0.25;
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => soundTone(p, 'sine', f, f, at + i * 0.07, 0.55, 0.11));
+  }
+  if (still.matches) return;
+  const now = performance.now();
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * Math.PI * 2 + Math.random() * 0.3, sp = 1.4 + Math.random() * 2.8;
+    sparks.push({ x, y, z, vx: Math.cos(a) * sp, vy: 5.5 + Math.random() * 4.5, vz: Math.sin(a) * sp,
+      s: 0.24, life: 2.6 + Math.random() * 0.7, t0: now, col: i % 3 ? C.running : C.wire, g: 8.5, kind: i % 3 ? 6 : 0 });
+  }
+}
+function sparksDraw(M, now) {
+  if (!sparks.length) return;
+  const keep = [];
+  for (const s of sparks) {
+    const dt = (now - s.t0) / 1000;
+    if (dt >= s.life) continue;
+    keep.push(s);
+    const y = Math.max(0.04, s.y + s.vy * dt - 0.5 * s.g * dt * dt);
+    const k = 1 - dt / s.life, sz = s.s * (0.35 + 0.65 * k);
+    box(M, s.x + s.vx * dt, y, s.z + s.vz * dt, sz, sz, sz, s.col, -1, s.kind);
+  }
+  sparks = keep;
+  if (sparks.length) need = true;
+}
+
+// ---- Loop
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!scene) return;
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  resize();
+  walk(dt, shift);
+  forkStep(dt, shift, now);
+  boardTurn(dt);
+  marqueesStep(now);
+  if (tour) tourStep(dt);
+  else if (ride) rideStep();
+  if (fly) {
+    fly.t = Math.min(1, fly.t + dt / 0.9);
+    const k = ease(fly.t);
+    for (const key of ['x', 'y', 'z', 'yaw', 'pitch']) cam[key] = fly.from[key] + (fly.to[key] - fly.from[key]) * k;
+    if (fly.t === 1) fly = null;
+    need = true;
+  }
+  for (const it of items.values()) {
+    if (it.t0 < 0) continue;
+    if (!still.matches && now < it.t0) { need = true; continue; }
+    const k = still.matches ? 1 : Math.min(1, (now - it.t0) / (it.crane ? it.craneDur : it.belt ? it.belt.dur : 1800)), e = ease(k);
+    if (it.crane && k < 1) {
+      craneMotion(it, k);
+    } else if (it.belt && k < 1) {
+      beltMotion(it, k);
+    } else {
+      for (let i = 0; i < 7; i++) it.now[i] = it.from[i] + (it.to[i] - it.from[i]) * e;
+      // A job on its way is lifted over the others.
+      if (k < 1) it.now[1] += Math.sin(Math.PI * k) * 3;
+      else { it.t0 = -1; it.crane = it.belt = null; if (it.kind === 'gone') items.delete(it.key); }
+    }
+    need = true;
+  }
+  cranesStep(dt, now);
+  robotsStep();
+  trucksStep(now);
+  catStep(dt);
+  if (selected !== null && awake() && !still.matches) need = true;
+  const blink = still.matches || Math.floor(now / 600) % 2 === 0;
+  const blinkEdge = blink && !frame.blink;
+  if (blink !== frame.blink) { frame.blink = blink; need = true; }
+  soundStep(blinkEdge);
+  if (!need) return;
+  need = false;
+  draw(blink);
+}
+
+// ---- Replay: the page keeps the readings it has seen, and they can be gone
+// through again. A step forward plays what changed, as when it was read; a
+// step back or a jump only shows the floor of then, as nothing happened in
+// that order. New readings are still kept in the meantime.
+const KEEP = 40, seen = [];
+let replay = -1, playing = 0;
+function replayKeep(text, d) {
+  let running = 0, waiting = 0;
+  for (const p of d.pipelines) for (const s of p.stacks) { running += s.running; waiting += s.pending; }
+  seen.push({ text, at: Date.now() / 1000, running, waiting });
+  if (seen.length > KEEP) { seen.shift(); if (replay > 0) replay--; }
+  replayStrip();
+}
+function replayShow(i, cut) {
+  if (!seen.length) return;
+  const now = replay < 0 ? seen.length - 1 : replay;
+  i = clamp(i, 0, seen.length - 1);
+  $('replay').hidden = false;
+  if (i !== now) {
+    replay = i === seen.length - 1 ? -1 : i;
+    data = JSON.parse(seen[i].text);
+    hovered = picked = null;
+    build(cut || i !== now + 1);
+    if (!cut && i === now + 1) { tourCut(); soundEvents(events); }
+    hud();
+  }
+  replayStrip();
+}
+function replayPlay() {
+  if (playing) { clearInterval(playing); playing = 0; return replayStrip(); }
+  if (seen.length < 2) return;
+  // From the reading that is shown, or from the oldest one if that is the newest.
+  if (replay < 0) replayShow(0, true);
+  playing = setInterval(() => {
+    if (document.hidden) return;
+    replayShow(replay + 1, false);
+    if (replay < 0) { clearInterval(playing); playing = 0; replayStrip(); }
+  }, 2400);
+  replayStrip();
+}
+function replayEnd() {
+  if (playing) replayPlay();
+  replayShow(seen.length - 1, true);
+  $('replay').hidden = true;
+}
+// A column per reading: the jobs that ran below, those that waited on top.
+function replayStrip() {
+  const el = $('strip'), ratio = devicePixelRatio || 1, wide = 7, tall = 36, c = el.getContext('2d');
+  const now = replay < 0 ? seen.length - 1 : replay, most = Math.max(1, ...seen.map(r => r.running + r.waiting));
+  const css = color => 'rgb(' + color.map(v => Math.round(v * 255)) + ')';
+  el.width = Math.max(1, seen.length) * wide * ratio; el.height = tall * ratio;
+  el.style.width = Math.max(1, seen.length) * wide + 'px';
+  c.setTransform(ratio, 0, 0, ratio, 0, 0);
+  seen.forEach((r, i) => {
+    const run = r.running / most * (tall - 4), wait = r.waiting / most * (tall - 4);
+    c.globalAlpha = i === now ? 1 : 0.45;
+    c.fillStyle = css(C.running); c.fillRect(i * wide, tall - run, wide - 1, run);
+    c.fillStyle = css(C.waiting); c.fillRect(i * wide, tall - run - wait, wide - 1, wait);
+    if (i === now) { c.fillStyle = css(C.ink); c.fillRect(i * wide, 0, wide - 1, 2); }
+  });
+  $('when').textContent = seen.length < 2 ? 'Only one reading so far' : clock(seen[now].at);
+  $('play').textContent = playing ? '❚❚' : '▶';
+}
+
+// ---- Data
+let raw = '', started = false;
+function view() {
+  const name = location.hash.slice(1);
+  for (const a of $('views').querySelectorAll('a')) a.classList.toggle('on', a.hash === '#' + (name || 'overview'));
+  return scene && scene.views[name];
+}
+async function load() {
+  try {
+    const answer = await fetch(DATA, { cache: 'no-cache' });
+    if (!answer.ok) throw new Error(answer.status);
+    const text = await answer.text();
+    if (text !== raw) {
+      raw = text;
+      const fresh = JSON.parse(text);
+      replayKeep(text, fresh);
+      // During a replay it is kept, and shown when the replay gets to it.
+      if (replay >= 0) return;
+      data = fresh;
+      hovered = picked = null;
+      build(!started);
+      if (find.open) findUpdate();
+      tourCut();
+      soundEvents(events);
+      if (!started) {
+        goTo(view() || scene.views.overview, true);
+        if (location.hash === '#tour' || location.hash === '#tv') tourStart(location.hash === '#tv');
+      }
+      started = true;
+    }
+    $('msg').hidden = true;
+    hud();
+  } catch (e) {
+    if (!started) {
+      $('msg').textContent = 'The data of the floor could not be read (' + e.message + ').';
+      $('msg').hidden = false;
+    }
+  }
+}
+function start() {
+  if (!gl) {
+    $('msg').textContent = 'This view needs WebGL 2, which this browser does not have. The same data is on the overview and on the page of waiting jobs.';
+    $('msg').hidden = false;
+    return;
+  }
+  // On a small screen the panels start closed, as they would cover the floor.
+  if (innerWidth < 800) for (const d of document.querySelectorAll('details')) d.open = false;
+  if (matchMedia('(pointer: coarse)').matches) $('help').textContent = 'Drag to look · two fingers to move, apart or together to zoom · tap a box for details';
+  prog = program();
+  const cube = cubeMesh(), edges = edgeMesh();
+  solid = batch(cube, gl.TRIANGLES); moving = batch(cube, gl.TRIANGLES);
+  frames = batch(edges, gl.LINES); movingFrames = batch(edges, gl.LINES);
+  atlas();
+  resize();
+  load();
+  setInterval(() => document.hidden || load(), REFRESH);
+  setInterval(() => { if (nightMode === 'auto' && isNightNow() !== night) { theme(); if (data) build(true); need = true; } }, 60000);
+  addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (snd.ac && snd.ac.state === 'running') snd.ac.suspend();
+    } else {
+      if (snd.on && snd.ac && snd.ac.state === 'suspended') snd.ac.resume();
+      load();
+    }
+  });
+  addEventListener('hashchange', () => {
+    const name = location.hash.slice(1);
+    const to = view();
+    if (fork.on) driveStop();
+    if (name === 'tour' || name === 'tv') tourStart(name === 'tv');
+    else goTo(to);
+  });
+  addEventListener('resize', () => { need = true; });
+  darkQuery.addEventListener('change', () => { theme(); if (data) build(true); });
+  $('drive').onclick = toggleDrive;
+  $('night').onclick = toggleNight;
+  $('help').onclick = () => { $('keys').hidden = !$('keys').hidden; };
+  $('again').onclick = () => replayShow(replay < 0 ? seen.length - 2 : replay - 1, true);
+  $('play').onclick = replayPlay;
+  $('live').onclick = replayEnd;
+  $('strip').onclick = e => replayShow(Math.floor(e.offsetX / 7), true);
+  $('sound').onclick = toggleSound;
+  $('findIn').oninput = e => { find.q = e.target.value; find.idx = -1; findUpdate(); };
+  $('findIn').onkeydown = e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); findClose(); }
+    else if (e.key === 'Enter') { e.preventDefault(); findFly(e.shiftKey ? -1 : 1); }
+  };
+  requestAnimationFrame(frame);
+}
+start();
+</script>
+</body>
+</html>

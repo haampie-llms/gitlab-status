@@ -166,20 +166,24 @@ fn parse_active(v: &serde_json::Value, now: i64) -> Option<(Active, Vec<(u64, Ac
         let jobs = |key: &str| n[key]["nodes"].as_array().into_iter().flatten();
         let triggers = |key: &str| jobs(key).filter(|j| j["kind"] == "BRIDGE").count() as u64;
         let count = |key: &str| n[key]["count"].as_u64().unwrap_or(0).saturating_sub(triggers(key)) as u32;
+        // The tags a job needs a runner to have, sorted, with a space in between.
+        let tags_of = |j: &serde_json::Value| {
+            let mut tags: Vec<&str> = j["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).collect();
+            tags.sort_unstable();
+            tags.join(" ")
+        };
         let mut running: Vec<Running> = jobs("running")
             .filter(|j| j["kind"] != "BRIDGE")
             .filter_map(|j| {
                 let started = j["startedAt"].as_str().and_then(time::parse)?;
-                Some(Running { id: gid(&j["id"])?, name: j["name"].as_str()?.to_string(), started })
+                Some(Running { id: gid(&j["id"])?, name: j["name"].as_str()?.to_string(), started, tags: tags_of(j) })
             })
             .collect();
         running.sort_by_key(|j| (j.started, j.id));
         let queued = jobs("pending").filter(|j| j["kind"] != "BRIDGE").filter_map(|j| j["queuedAt"].as_str());
         let mut waiting: Vec<Waiting> = Vec::new();
         let mut tagged = |j: &serde_json::Value| {
-            let mut tags: Vec<&str> = j["tags"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).collect();
-            tags.sort_unstable();
-            let tags = tags.join(" ");
+            let tags = tags_of(j);
             let at = waiting.iter().position(|w| w.tags == tags).unwrap_or(waiting.len());
             if at == waiting.len() {
                 waiting.push(Waiting { tags, ..Waiting::default() });
@@ -832,7 +836,7 @@ mod tests {
         let at = |s: &str| time::parse(s).unwrap();
         let (own, children) = parse_active(&v, at("2026-12-01T11:40:00Z")).unwrap();
         // The trigger job is neither listed nor counted.
-        let generate = Running { id: 8, name: "hep-generate".into(), started: at("2026-12-01T11:27:10Z") };
+        let generate = Running { id: 8, name: "hep-generate".into(), started: at("2026-12-01T11:27:10Z"), tags: "small spack".into() };
         let small = Waiting { tags: "small spack".into(), started: vec![10], ..Waiting::default() };
         assert_eq!(own, Active { running: vec![generate], running_total: 1, waiting: vec![small], ..Active::default() });
         assert!(!children[0].1.partial, "all three running jobs are listed");
@@ -862,6 +866,8 @@ mod tests {
         );
         let names: Vec<&str> = e4s.running.iter().map(|j| j.name.as_str()).collect();
         assert_eq!(names, ["llvm@21.1.0 /abc E4S", "julia@1.12.7 /kyb E4S"], "longest-running first");
+        let tags: Vec<&str> = e4s.running.iter().map(|j| j.tags.as_str()).collect();
+        assert_eq!(tags, ["medium spack x86_64_v3", "medium spack x86_64_v3"]);
     }
 
     #[test]

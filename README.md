@@ -26,6 +26,8 @@ this site's hostname takes you directly to its CI status.
 | `/<owner>/<repo>/tree/<branch>` | Pipeline status for a non-PR branch |
 | `/<owner>/<repo>/job/<id>` (also `….txt`) | Excerpt from the end of a failed job's log (plain text only) |
 | `/waiting` | The jobs waiting for a runner, grouped by runner tags, each with its pull request, stack, pipeline, and wait time |
+| `/floor` | The running pipelines as the floor of a warehouse in 3D, to walk around in (HTML only, needs WebGL 2) |
+| `/floor.json` | The data of that page: the running, waiting, and failed jobs of every running pipeline, the runner tags they need, and how the pipelines that ended in the last 15 minutes did |
 | `/sync.txt` | Single-line sync timestamp and remaining backlog |
 | `/status.json` | Sync status, queue length, and request/error counters |
 | `/llms.txt` | Site summary for LLM agents |
@@ -92,9 +94,82 @@ The tags of a row link to `/waiting`, which lists each waiting job with its
 pull request, stack, pipeline, and wait time.
 
 The site uses plain HTML and CSS with automatic light/dark mode and a 60-second
-meta refresh. The only JavaScript is a one-liner that fetches `/sync.txt` into
-the footer so the last-synced time stays up to date without rewriting every page
-on each poll. Without JavaScript, the footer links directly to `/sync.txt`.
+meta refresh. The only JavaScript on these pages is a one-liner that fetches
+`/sync.txt` into the footer so the last-synced time stays up to date without
+rewriting every page on each poll. Without JavaScript, the footer links directly
+to `/sync.txt`.
+
+### The floor
+
+`/floor` shows the same running pipelines as a warehouse floor in 3D, to see
+where jobs pile up. It is one static page without dependencies that draws
+`/floor.json` with WebGL 2 and reads it again every 30 seconds. Jobs move from
+left to right through four areas, and a box is a job:
+
+| On the floor | Meaning |
+| --- | --- |
+| Small grey cubes on the left, a row per pipeline | Staged jobs: created, but waiting for jobs they depend on. Only their number is known |
+| Blue boxes in a lane per set of runner tags | Jobs waiting for a runner with those tags. Each stands on a post that is 1 m high for every 10 minutes it has waited |
+| Painted bays to the right of each lane | The most jobs seen running at once with those tags in the past week |
+| Green boxes in the bays | Running jobs. The frame is how long the job usually takes, the fill how long it has run |
+| Orange box with a blinking beacon | A job that runs unusually long (the `!` of the other pages) |
+| Dark cubes in frames on the right | Finished jobs of a stack; the frame is all of its jobs |
+| Red boxes in a red frame | Failed jobs of a pipeline; pale ones are allowed to fail |
+| A burst red box, a whole one, one with an hourglass | A job that failed in its script, through its runner or GitLab, or by running out of time |
+| A grey strap around a red box | The job also fails in another branch or pull request, so it was probably not broken here |
+| Smoke over a bay | The job that ran there failed through its runner since the last reading |
+| A blue frame over a lane | The usual wait for those runners; a box above it has waited longer than usual |
+| A lorry or a train under the finished jobs | The pipeline of a pull request or of a branch. It backs in when the pipeline is new and drives off when it has ended: with white lamps if it passed, with blinking red ones if it failed |
+| A figure on a large crate | What is in it: a dragon for `llvm`, a snake for a Python package, and a bar code made from the name for most others |
+| A crane over a lane | It carries the jobs that got a runner since the last reading into their bays |
+| Belts from the bays to the docks | They carry the jobs that finished since the last reading, as parcels, to the lorry or train of their pipeline, and those that failed to the cage |
+| A robot at a bay | The runner. An outline is a bay that is not in use; one that scratches its head has a job that runs unusually long; one hanging its head had a runner failure |
+| Arcs over a selected pipeline | Its jobs across the four areas: staged to waiting, waiting to running, running to finished or failed |
+| The board at the back | The jobs that have run the longest. Clicking a line goes to the job |
+| The cat | It sits on the job that has run the longest. It is not a job |
+
+The volume of a box is the job's usual run time, so `llvm` is a crate and
+`zlib` a parcel. This makes the common bottlenecks look different. A shortage of
+runners is a lane with tall posts in front of full bays. A burst is a full lane
+with low posts. Slow builds are a few large boxes holding the bays of one lane.
+A pipeline that waits for its own dependencies has many staged cubes and
+little in the lanes.
+
+Colors show the state of a job, not its pipeline. Clicking a box, or a row in
+the list of pipelines, selects a pipeline and dims all others. Hovering over a
+box shows the job, and clicking it adds links to the job on GitLab and to the
+pipeline's page. Drag to look around, move with `W` `A` `S` `D` (`Q` and `E`
+for down and up, `Shift` to go faster), and scroll to zoom. `/floor#waiting`
+and the other viewpoints can be linked to. Names are part of the hall and not
+text over it: the four areas have overhead signs, the tags of a set of runners
+hang from its crane rail, and a pipeline's name is on a banner on its lorry or
+train. Hovering gives the numbers.
+
+`T` starts a tour, in which the camera visits what matters most: the longest
+wait, the job furthest over its usual time, the pipeline with the most
+failures. `/floor#tv` is the tour without the panels, for a screen on a wall.
+`R` rides the selected job, `F` puts you in a forklift (`H` honks, `Q` and `E`
+work the forks), `/` finds jobs by name, stack or tags with spires over the
+matches, `P` saves a timestamped PNG postcard of the view, `,` and `.` step
+through the last 40 readings the page has seen, `N` cycles day, night and night
+by the clock, and `M` turns sound on. `?` lists the keys.
+
+A job only moves when a reading showed that it did. What else moves, such as a
+robot at work or the cat's tail, says nothing, and stops a minute after the
+last input. Nothing moves for someone who asked their system for reduced
+motion.
+
+Some of this is an approximation:
+
+- GitLab does not say how many runners there are, so the bays are the most
+  jobs that were seen running at once. With autoscaling runners that is not a
+  limit, and after a restart without a snapshot it starts from zero.
+- GitLab lists at most 100 running and 100 waiting jobs per stack. The rest
+  are drawn as plain boxes in a lane of their own ("tags not listed").
+- Each pipeline is read every five minutes, at its own time. Boxes only move
+  when a new reading differs from the last one; nothing in between is shown.
+- A job that was not seen before has no usual run time. While running, its
+  volume is the time it has run so far, and it has no frame.
 
 ## How it works
 
@@ -141,8 +216,8 @@ outbound HTTPS requests and writes static files to disk.
 
 The daemon keeps the last 7 days of pipelines in memory and periodically writes
 a JSON snapshot so restarts resume without a full backfill. Only failed jobs are
-stored, the jobs that are running or waiting for a runner at the moment, and the run times of the last
-nine finished jobs per package and stack. Full logs are never stored; only the excerpts are saved on disk (about
+stored, the jobs that are running or waiting for a runner at the moment, the run times of the last
+nine finished jobs per package and stack, and the most jobs seen running at once per set of runner tags and day. Full logs are never stored; only the excerpts are saved on disk (about
 1.5 KB compressed per failed job) and cleaned up once their pipeline expires.
 
 Pull request branches are displayed in GitHub's `owner:branch` format so users
