@@ -1102,9 +1102,11 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
             let _ = write!(jump, " · <a href=\"{FLOOR_PAGE}.html\">3D floor</a>");
         }
     }
-    if !jump.is_empty() {
-        let _ = write!(out, "<p>{jump}</p>\n");
+    // The floor is there when no pipeline runs too: it is then empty, and fills when one starts.
+    if sections[0].is_empty() {
+        let _ = write!(jump, "{}<a href=\"{FLOOR_PAGE}.html\">3D floor</a>", if jump.is_empty() { "" } else { " · " });
     }
+    let _ = write!(out, "<p>{jump}</p>\n");
     for (section, rows) in sections.iter().enumerate() {
         if rows.is_empty() {
             continue;
@@ -2422,6 +2424,8 @@ mod tests {
         // The page itself is the same everywhere and reads that file.
         assert!(FLOOR_HTML.contains("const DATA = 'floor.json';") && FLOOR_DATA == "floor.json");
         assert!(index(&st, &cfg, 1796081600).contains(" · <a href=\"/floor.html\">3D floor</a>"));
+        // Also when there is nothing else to link to.
+        assert!(index(&State::default(), &cfg, 1796081600).contains("<p><a href=\"/floor.html\">3D floor</a></p>"));
     }
 
     #[test]
