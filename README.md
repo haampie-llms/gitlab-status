@@ -129,7 +129,8 @@ through four areas, and a box is a job:
 | Arcs over a selected pipeline | Its jobs across the four areas: staged to waiting, waiting to running, running to finished or failed |
 | The board over the end of the bays | The jobs that have run the longest. It hangs from the roof and faces the supervisor. Clicking a line goes to the job |
 | The cat | It sits on the job that has run the longest. It is not a job |
-| Anything yellow | Not a job either: the forklift and the helicopter, the bays they are parked in, the rails of the lookout, and the vest of the supervisor |
+| Anything yellow | Not a job either: the vehicles, their bays and the painted walkway, the X closing the pad, the rails of the lookout, and the vest of the supervisor |
+| A helicopter in a red ring with a bar through it, on a post at the pad | Flying in a warehouse does not meet the safety standards. It is the one red thing on the floor that is not a failed job |
 | The deck on legs next to the forklift | The lookout. Its stairs lead 4 m up, from where one sees over the crates to the lanes and the bays |
 | The girders and lamps overhead | The hall. It and what hangs from it are only drawn for one who is under its roof, as they would hide the floor from above |
 
@@ -145,21 +146,39 @@ the list of pipelines, selects a pipeline and dims all others. Hovering over a
 box shows the job, and clicking it adds links to the job on GitLab and to the
 pipeline's page.
 
-There are three ways to get around, and one to look from elsewhere:
+There are six ways to get around, and one to look from elsewhere. Five of
+them meet the safety standards of a warehouse:
 
 | | How | Keys |
 | --- | --- | --- |
 | On foot | The page opens this way, 1.7 m above the floor. Crates, racks and lorries are in the way, as they would be | `W` `A` `S` `D` to walk, `Shift` to run, drag to look, scroll for a closer look |
-| The forklift | It is parked where the aisle of the supervisor opens. `Enter` next to it gets in, and `Enter` again gets out where it then stands | `W` `S` to drive, `A` `D` to steer, `Q` `E` for the forks, `H` to honk, `V` for the view from behind |
-| The helicopter | It is on its pad next to the forklift, and is entered and left the same way. It can be set down on anything, and one who gets out in the air is landed first | `W` `S` to fly on or back, `A` `D` to turn, `E` `Q` to go up and down, `Shift` for speed, `V` for the view from the seat |
+| The tricycle | The way across the hall in a hurry. It is parked to the left of where the aisle of the supervisor opens. `Enter` next to it gets on, and `Enter` again gets off where it then stands. It rolls on when it is not pedalled, and turns as far as it goes, so not where it stands | `W` to pedal, `S` to brake, `A` `D` to steer, `H` for the bell, `Shift` for speed, `V` for the view from the saddle |
+| The scissor lift | The way to see the floor from above. It is parked behind the lookout. Its platform goes up to 9 m; while it is up the lift only creeps, and one who gets off is let down first | `E` `Q` to raise and lower the platform, `W` `S` to drive, `A` `D` to steer, `V` for the view from behind |
+| The overhead gantry | Across the hall from above, on rails under the roof. Its lift stands next to the scissor lift; `Enter` there gets on, and `Enter` again returns to the floor. Its cab stays clear of the cranes and below the lamps | `W` `A` `S` `D` to glide on the rails, `E` `Q` for height, `Shift` for speed, `H` to chime, `V` for the view from behind |
+| The forklift | It is parked to the right of where the aisle opens, and is entered and left the same way | `W` `S` to drive, `A` `D` to steer, `Q` `E` for the forks, `H` to honk, `V` for the view from behind |
+| The helicopter | Flying in a warehouse does not meet the safety standards, as the sign at its pad shows. The helicopter is there all the same, and is entered and left like the others. Flown slowly it can be set down on anything, and one who gets out in the air is landed first. Flown into something it crashes | `W` `S` to fly on or back, `A` `D` to turn, `E` `Q` to go up and down, `Shift` for speed, `V` for the view from the seat |
 | A viewpoint | `Overview` and the other viewpoints, the tour, the search and a click on the board move a camera and leave the supervisor where they stand. `Enter` goes back to them | `W` `A` `S` `D` `Q` `E` move the camera, scroll zooms |
 
-`F` gets into the forklift from anywhere, and a double click on the floor, or
-a click on the plan in the corner, puts the supervisor there. The plan shows
-every job as a dot of its color with east at the top, so that a queue shows to
-somebody who stands behind a crate. While one walks, drives or flies the
-panels are reduced to a title and the numbers; `I` or the button with three
-lines shows them in full. When the mouse is left alone, a dot marks the
+The page keeps the helicopter and says only once that it should not be
+flown: with a sign at its pad, and a yellow X painted over the H for those
+looking from above. The rest it shows. While the rotor turns, the lamps at
+the corners of the pad blink red, and under a helicopter that flies low the
+crates on the floor sway and the cat jumps. And it crashes as one would in a
+hall: into the girders, lamps and columns, into the board and whatever else
+hangs from the roof, into the runways of the cranes and the gantry, into
+what stands higher than it flies, and into the floor when it comes down too
+fast. It then falls, the supervisor climbs out, and after a while another
+helicopter stands on the pad. Between the girders the roof is open, and over
+it nothing is in the way. The helicopter has no key of its own, unlike the
+others.
+
+`B` gets on the tricycle from anywhere, `L` on the scissor lift, `G` on the
+overhead gantry and `F` into the forklift, and a double click on the floor, or a click on the plan in the
+corner, puts the supervisor there. The plan shows every job as a dot of its
+color with east at the top, so that a queue shows to somebody who stands
+behind a crate. While one walks, rides, drives or flies the panels are
+reduced to a title and the numbers; `I` or the button with three lines shows
+them in full. When the mouse is left alone, a dot marks the
 middle of the view, and what is under it and within 30 m is described as if
 the mouse were over it.
 
@@ -302,9 +321,9 @@ node tests/floor/suite.js
 ```
 
 They open `src/floor.html` in one headless browser with the readings in
-`tests/floor/data`: that it loads, that walking, driving, flying, the lookout
+`tests/floor/data`: that it loads, that walking, the vehicles, the lookout
 and the viewpoints do what they should, that the kept boxes of the jobs are
-never stale, that the page stops drawing when it is left alone, and that 17
+never stale, that the page stops drawing when it is left alone, and that 23
 fixed views are drawn as before, byte for byte. Those pictures depend on the
 renderer of the machine, so they are kept in `target/floor-golden` and not in
 the repository; the first run takes them. To see that a change leaves the

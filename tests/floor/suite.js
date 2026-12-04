@@ -105,7 +105,7 @@ let failed = 0;
     }
   });
 
-  // ---- Walking, driving, flying and the viewpoints.
+  // ---- Walking, riding, driving, flying and the viewpoints.
   await stage('modes', async () => {
     await open('busy');
     const st = () => ev("({ mode, tour: !!tour, slim: document.body.classList.contains('slim'), camy: +cam.y.toFixed(2), h: me.h })");
@@ -121,10 +121,74 @@ let failed = 0;
     ok('nothing that hangs from the roof is picked from above', await ev("(() => { const b = scene.picks.find(p => p.roof); const r = canvas.getBoundingClientRect(); return !!b && cam.y > ROOF; })()"));
     await key('Enter', 'Enter', 13); await frames(90); s = await st(); ok('Enter goes back on foot', s.mode === 'walk', s);
     // The helicopter: up, then left in the air, which lands it first.
-    await ev("document.getElementById('flyb').click(); keys.add('e'); 0"); await frames(260);
-    ok('the helicopter climbs', await ev("mode === 'heli' && heli.y > 5"), await ev('[mode, heli.y]'));
-    await ev("keys.delete('e'); walkStart(); 0"); await frames(900);
-    ok('leaving it in the air lands it', await ev("mode === 'walk' && heli.y - heliGround() < 0.05 && !heli.landing"), await ev('[mode, heli.y, heli.landing]'));
+    await ev("document.getElementById('flyb').click(); keys.add('e'); 0"); await frames(180);
+    ok('the helicopter climbs', await ev("mode === 'heli' && heli.y > 5 && heli.y < 20"), await ev('[mode, heli.y]'));
+    await ev("keys.delete('e'); 0"); await ev("walkStart(); 0"); await frames(900);
+    ok('leaving it in the air lands it', await ev("mode === 'walk' && heli.y - heliGround() < 0.05 && !heli.landing && !heli.wreck && !heli.home"), await ev('[mode, heli.y, heli.landing]'));
+    // That it should not be flown is said by the sign at its pad, and in words only to one who asks the sign.
+    ok('the prompt at the helicopter only offers to fly it', await ev("nearVehicle() === 'heli' && !document.getElementById('prompt').hidden && !/safety|standard/i.test(document.getElementById('prompt').textContent)"),
+      await ev("[nearVehicle(), document.getElementById('prompt').textContent]"));
+    ok('the sign at the pad says why to one who points at it', await ev("vehiclePicks().some(p => p.info.title === 'No flying' && p.info.lines[0] === UNSAFE)"));
+    ok('and nothing else on the page says it', await ev("!document.getElementById('notice') && !/safety standards/.test(document.getElementById('flyb').title + HELP.heli + heli.lines.join())"));
+    // It crashes as one would in a hall. Into a girder of the roof, from under it:
+    const fly = at => ev(`getIn('heli'); trans = null; keys.clear(); Object.assign(heli, { rpm: 1, vf: 0, vy: 0, yaw: 0, under: true, ...${at} }); 0`);
+    const girder = "{ x: plan.x0 + 36, z: plan.z0 + 24 * Math.round((heli.z - plan.z0) / 24), y: 21 }";
+    await fly(girder); await ev("keys.add('e'); 0"); await frames(120);
+    ok('the helicopter crashes into a girder of the roof', await ev('!!heli.wreck && heli.y < ROOF - 3'), await ev('[heli.wreck, heli.y]'));
+    await ev("keys.clear(); 0"); await frames(240);
+    ok('it falls, and the supervisor climbs out', await ev("mode === 'walk' && heli.down > 0 && heli.y < 6 && Math.hypot(me.x - heli.x, me.z - heli.z) > 5"), await ev('[mode, heli.down, heli.y]'));
+    ok('the wreck is not got into', await ev("Object.assign(me, { x: heli.x + 2, z: heli.z }), nearVehicle() !== 'heli' && vehiclePicks().some(p => p.info.title === 'The helicopter' && p.info.lines === WRECK_LINES)"));
+    ok('the lamps of the pad blink for it', await ev("(() => { const L = []; padsDraw(L); let n = 0; for (let i = 0; i < L.length; i += 11) n += L[i + 10] === 2 && L[i + 6] === NO[0]; return n; })()") === 4);
+    await frames(140, 100);
+    ok('after a while another one is on the pad', await ev('!heli.wreck && heli.home && heli.x === park.heli.x && heli.z === park.heli.z && heli.y === 0 && heli.lines === HELI_LINES'), await ev('[heli.wreck, heli.x, park.heli.x]'));
+    // Between the girders the roof is open, and over it nothing is in the way.
+    await fly("{ x: plan.x0 + 36, z: plan.z0 + 36, y: 21 }"); await ev("keys.add('e'); 0"); await frames(200);
+    ok('between the girders it flies out of the hall', await ev('!heli.wreck && heli.y > ROOF + 2 && !heli.under'), await ev('[heli.wreck, heli.y, heli.under]'));
+    // What hangs from the roof is in the way too: the big board.
+    await fly("{ x: board.x - 20, z: board.z + 4, y: 12 }"); await ev("keys.clear(); keys.add('w'); 0"); await frames(200);
+    ok('it does not fly through the board', await ev('!!heli.wreck && heli.x < board.x'), await ev('[heli.wreck, heli.x, board.x]'));
+    // Coming down too fast is a crash; coming down slowly sets it down, as before.
+    await ev("keys.clear(); 0"); await frames(60); await fly("{ x: park.heli.x, z: park.heli.z, y: 22 }");
+    ok('Fly gets into another one, with a wreck in the hall', await ev("mode === 'heli' && !heli.wreck"), await ev('[mode, heli.wreck]'));
+    await ev("keys.add('q'); shift = true; 0"); await frames(120);
+    ok('coming down too fast is a crash', await ev('!!heli.wreck && heli.down > 0'), await ev('[heli.wreck, heli.down, heli.y, heli.vy]'));
+    await ev("keys.clear(); shift = false; 0"); await frames(60); await fly("{ x: park.heli.x, z: park.heli.z, y: 22 }");
+    await ev("keys.add('q'); 0"); await frames(300);
+    ok('coming down slowly is not', await ev("!heli.wreck && mode === 'heli' && heli.y < 0.05"), await ev('[heli.wreck, heli.y]'));
+    await ev("keys.clear(); 0"); await key('Escape', 'Escape', 27); await frames(60); ok('Escape gets out', await ev("mode === 'walk'"), await ev('mode'));
+    // The tricycle: it rolls on when the pedals are left alone, and stays where one gets off.
+    await key('b'); await frames(60); ok('B gets on the tricycle', await ev("mode === 'trike' && document.getElementById('cycle').classList.contains('on')"), await ev('mode'));
+    await ev("keys.add('w'); 0"); await frames(120); await ev("keys.delete('w'); 0"); await frames(30);
+    ok('it goes, and rolls on when left alone', await ev('trike.x - park.trike.x > 5 && trike.speed > 2'), await ev('[trike.x - park.trike.x, trike.speed]'));
+    await ev("keys.add('s'); 0"); await frames(60); await ev("keys.delete('s'); 0");
+    ok('S brakes it to a stand, then pushes it back', await ev('trike.speed < 0 && trike.speed >= -2'), await ev('trike.speed'));
+    await key('Enter', 'Enter', 13); await frames(90);
+    ok('Enter gets off next to it', await ev("mode === 'walk' && trike.speed === 0 && Math.hypot(me.x - trike.x, me.z - trike.z) < 2.5"), await ev('[mode, trike.speed]'));
+    // The scissor lift: up with E, slow while it is up, and nobody gets off before it is down.
+    await key('l'); await frames(60); ok('L gets on the scissor lift', await ev("mode === 'lift' && Math.abs(cam.y - DECK - EYE) < 0.1"), await ev('[mode, cam.y]'));
+    await ev("keys.add('e'); 0"); await frames(70, 100);
+    ok('E raises its platform, to 9 m and no further', await ev('lift.h === LIFT_MAX && Math.abs(cam.y - DECK - LIFT_MAX - EYE) < 0.1'), await ev('[lift.h, cam.y]'));
+    await ev("keys.delete('e'); keys.add('w'); 0"); await frames(120);
+    ok('raised it only creeps', await ev('lift.speed > 0.5 && lift.speed <= 0.9 && lift.x - park.lift.x < 2'), await ev('[lift.speed, lift.x - park.lift.x]'));
+    await ev("keys.delete('w'); 0"); await key('Enter', 'Enter', 13); await frames(30);
+    ok('nobody gets off a platform that is up', await ev("mode === 'lift' && lift.h > 5"), await ev('[mode, lift.h]'));
+    await frames(60, 100);
+    ok('it is let down first', await ev("mode === 'walk' && lift.h === 0 && me.h === 0"), await ev('[mode, lift.h]'));
+    await ev("getIn('lift'); lift.h = 6; toCam(); 0"); await frames(40, 100);
+    ok('left up, it comes down by itself', await ev("mode === 'cam' && lift.h === 0"), await ev('lift.h'));
+    await ev("walkStart(); trans = null; 0");
+    // The overhead gantry: glides across the hall under the roof, stays within its height band, and returns to the floor.
+    await key('g'); await frames(60);
+    ok('G gets on the overhead gantry', await ev("mode === 'gantry' && document.getElementById('gantryb').classList.contains('on') && cam.y > 20 && cam.y < ROOF - 1"), await ev('[mode, cam.y]'));
+    await ev("keys.add('w'); keys.add('e'); 0"); await frames(120); await ev("keys.delete('w'); keys.delete('e'); 0");
+    ok('it glides on the rails and stays in its height band', await ev('gantry.x - park.gantry.x > 15 && gantry.y <= GANTRY_HI && gantry.y >= GANTRY_LO'), await ev('[gantry.x - park.gantry.x, gantry.y]'));
+    await key('Enter', 'Enter', 13); await frames(90);
+    ok('Enter returns safely to the floor', await ev("mode === 'walk' && me.h === 0"), await ev('[mode, me.h]'));
+    await ev("Object.assign(me, { x: park.gantry.x - 1.8, z: park.gantry.z, h: 0 }); 0"); await frames(10);
+    ok('walking up to its lift offers the gantry', await ev("nearVehicle() === 'gantry' && !document.getElementById('prompt').hidden"), await ev('[nearVehicle(), document.getElementById("prompt").hidden]'));
+    await key('Enter', 'Enter', 13); await frames(60);
+    ok('Enter at its lift boards it', await ev("mode === 'gantry'"), await ev('mode'));
+    await ev("walkStart(); trans = null; 0");
     // The lookout: up the stairs, not off the deck, not into the stairs from the side.
     await ev("walkStart(); trans = null; Object.assign(me, { x: park.look.x0 - 1.5, z: park.look.z, yaw: 0, pitch: 0, h: 0 }); keys.add('w'); 0"); await frames(260);
     ok('the stairs lead up to the deck', await ev('me.h === 4 && me.x <= park.look.x2 && me.x > park.look.x2 - 1 && Math.abs(cam.y - 5.7) < 0.1'), await ev('[me.x - park.look.x0, me.h, cam.y]'));
@@ -160,6 +224,11 @@ let failed = 0;
       Object.assign(fork, { x: it.now[0] - 5, z: it.now[2] + 0.2, yaw: 0, speed: 6 }); keys.add('w'); let n = 0;
       for (let i = 0; i < 150; i++) { go(1); for (const j of items.values()) if (j.wob) n++; } keys.delete('w'); go(90); walkStart(); trans = null; go(10); return n; })()`);
     ok('a bumped crate sways', wobs > 20, wobs);
+    // The helicopter low over the crates, which is why no hall allows one.
+    const blown = await ev(`(() => { const it = [...items.values()].find(i => i.now[1] < 0.3 && i.now[6] < 0.3 && i.now[3] > 0.8); getIn('heli'); trans = null;
+      Object.assign(heli, { x: it.now[0] + 3, z: it.now[2], y: 5, rpm: 1 }); let n = 0;
+      for (let i = 0; i < 150; i++) { go(1); for (const j of items.values()) if (j.wob) n++; } walkStart(); go(700); return n; })()`);
+    ok('the crates under a low helicopter sway', blown > 20 && await ev("mode === 'walk'"), blown);
     // Two readings in which jobs got a runner, finished and failed, then back and forth through them.
     const reading = `(async () => { const d = JSON.parse(raw), t = Math.floor(Date.now() / 1000); let moved = 0;
       for (const p of d.pipelines) for (const s of p.stacks) {
@@ -201,7 +270,13 @@ let failed = 0;
       ['bays', "Object.assign(me, { x: 20, z: 8, h: 0, yaw: 0.6, pitch: 0.05 })"],
       ['forkcab', "Object.assign(me, park.spawn, { h: 0 }); getIn('fork'); trans = null; fork.view = 'cab'; look.yaw = 0.3; look.pitch = 0"],
       ['forkchase', "fork.view = 'chase'; look.yaw = 0"],
-      ['overview', "walkStart(); trans = null; toCam(); goTo(scene.views.overview, true)"],
+      ['trike', "getIn('trike'); trans = null; look.yaw = 0.5"],
+      ['lift', "getIn('lift'); trans = null; lift.h = 6; lift.view = 'chase'; look.yaw = 0.4"],
+      ['lift-up', "lift.h = LIFT_MAX; lift.view = 'cab'; look.yaw = -0.5"],
+      ['gantry', "lift.h = 0; getIn('gantry'); trans = null; gantry.x = -12; gantry.z = -18; gantry.y = 21.2; gantry.view = 'chase'; look.yaw = 0.25"],
+      ['gantry-cab', "gantry.view = 'cab'; look.yaw = 0; look.pitch = 0"],
+      ['pad', "walkStart(); trans = null; Object.assign(me, { x: park.sign.x - 9, z: park.sign.z + 2, h: 0, yaw: -0.2, pitch: 0.06 })"],
+      ['overview', "toCam(); goTo(scene.views.overview, true)"],
       ['staged', "goTo(scene.views.staged, true)"],
       ['waiting', "goTo(scene.views.waiting, true)"],
       ['running', "goTo(scene.views.running, true)"],

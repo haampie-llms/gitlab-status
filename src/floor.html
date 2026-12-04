@@ -29,8 +29,8 @@ a, a:visited { color: var(--link); }
 #modes, #views { margin: 6px 0 4px; display: flex; flex-wrap: wrap; gap: 4px; }
 #modes a, #modes button, #views a, #views button { padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; text-decoration: none; color: var(--fg); background: none; font: inherit; cursor: pointer; }
 #modes a:hover, #modes a.on, #modes button:hover, #modes button.on, #views a:hover, #views a.on, #views button:hover, #views button.on { background: var(--hover); border-color: var(--dim); }
-/* While one walks, drives or flies the panels are out of the way: a title, the numbers and how to get around. */
-body.slim #top { width: auto; max-width: min(34em, calc(100vw - 20px)); }
+/* While one walks, rides, drives or flies the panels are out of the way: a title, the numbers and how to get around. */
+body.slim #top { width: auto; max-width: min(39em, calc(100vw - 20px)); }
 body.slim #top > :not(h1):not(#sum):not(#modes), body.slim #side > details, body.slim #side.empty { display: none; }
 body.slim #modes { margin-bottom: 0; }
 body.slim #sel { margin-top: 0; padding-top: 0; border-top: 0; }
@@ -98,7 +98,7 @@ body.tv #replay { display: none; }
   <div id="sum" class="dim">Loading…</div>
   <div id="news" class="dim"></div>
   <nav id="modes" aria-label="Ways to get around">
-    <a href="#walk" title="Walk the floor as its supervisor (Enter)">Walk</a><button id="drive" type="button" title="Drive the forklift (F, or Enter next to it)">Drive</button><button id="flyb" type="button" title="Fly the helicopter (Enter next to it)">Fly</button><a href="#overview" title="The whole floor from above">Overview</a><a href="#tour" title="The camera visits what matters most on the floor (T)">Tour</a><button id="more" type="button" title="Show or hide the panels (I)" aria-label="Show or hide the panels" aria-expanded="true">☰</button>
+    <a href="#walk" title="Walk the floor as its supervisor (Enter)">Walk</a><button id="cycle" type="button" title="Ride the tricycle (B, or Enter next to it)">Cycle</button><button id="liftb" type="button" title="Go up on the scissor lift (L, or Enter next to it)">Lift</button><button id="gantryb" type="button" title="Ride the overhead gantry (G, or Enter at its lift)">Gantry</button><button id="drive" type="button" title="Drive the forklift (F, or Enter next to it)">Drive</button><button id="flyb" type="button" title="Fly the helicopter (Enter next to it)">Fly</button><a href="#overview" title="The whole floor from above">Overview</a><a href="#tour" title="The camera visits what matters most on the floor (T)">Tour</a><button id="more" type="button" title="Show or hide the panels (I)" aria-label="Show or hide the panels" aria-expanded="true">☰</button>
   </nav>
   <nav id="views" aria-label="Viewpoints">
     <a href="#staged">Staged</a><a href="#waiting">Waiting</a><a href="#running">Running</a><a href="#finished">Finished</a><a href="#board">Board</a><button id="again" type="button" title="Step back through the readings this page has seen (, and .)">Replay</button><button id="night" type="button" title="Toggle Night Shift lighting (N)">Night</button><button id="sound" type="button" title="Toggle procedural warehouse sound (M)">Sound</button>
@@ -115,6 +115,8 @@ body.tv #replay { display: none; }
       <li><i style="background: var(--c-slow)"></i>With a beacon: runs over twice as long as usual, so it may be stuck.</li>
       <li><i style="background: var(--c-failed)"></i>Failed, in the cage of its pipeline. Pale ones are allowed to fail. A burst box failed in its script, a whole one through its runner, and one with an hourglass ran out of time. A grey strap: it fails elsewhere too.</li>
       <li><i style="background: var(--c-finished)"></i>Finished. <i class="frame" style="position: static; display: inline-block; vertical-align: -2px"></i> The frame is all jobs of the stack.</li>
+      <li><i style="background: #edbd2e"></i>No job: the vehicles, their bays and the rails.</li>
+      <li><i style="background: none; border: 3px solid #d61f21; border-radius: 50%"></i>The sign at the pad: flying in a warehouse does not meet the safety standards. The tricycle and the scissor lift do.</li>
     </ul>
   </details>
 </div>
@@ -127,8 +129,9 @@ body.tv #replay { display: none; }
 </div>
 <div id="help" class="panel dim" title="All keys (?)">Drag to look · W A S D to move · scroll to zoom · click a box · ? for all keys</div>
 <div id="keys" class="panel" hidden>
-  <kbd>W A S D</kbd><span>walk, drive or fly</span><kbd>Shift</kbd><span>faster</span><kbd>Enter</kbd><span>into the vehicle next to you, or out of it</span>
-  <kbd>Q E</kbd><span>down and up, or the forks</span><kbd>V</kbd><span>from the seat or from behind</span><kbd>H</kbd><span>horn</span>
+  <kbd>W A S D</kbd><span>walk, ride, drive or fly</span><kbd>Shift</kbd><span>faster</span><kbd>Enter</kbd><span>into the vehicle next to you, or out of it</span>
+  <kbd>B L G F</kbd><span>tricycle, lift, gantry, forklift</span><kbd>V</kbd><span>from the seat or from behind</span><kbd>H</kbd><span>bell, chime or horn</span>
+  <kbd>Q E</kbd><span>down and up: the platform, the gantry, the forks</span>
   <kbd>T</kbd><span>tour of what matters</span><kbd>R</kbd><span>ride the selected job</span><kbd>/</kbd><span>find jobs</span>
   <kbd>, .</kbd><span>replay earlier readings</span><kbd>P</kbd><span>save a picture</span><kbd>I</kbd><span>the panels</span>
   <kbd>N</kbd><span>night</span><kbd>M</kbd><span>sound</span><kbd>Esc</kbd><span>clear</span>
@@ -787,10 +790,11 @@ function poolClassify(tags) {
 
 // ---- Cranes: one steel overhead bridge crane per runner pool. Hoists real
 // jobs moving into a bay; hovers poised over the longest waiter during a queue.
-let cranes = [];
+let cranes = [], craneSteel = [];
 function cranesBuild(S, pools, depth, next, first) {
   const prev = new Map(cranes.map(c => [c.tags, c]));
   cranes = [];
+  craneSteel = [];
   pools.forEach((q, qi) => {
     // Queue up to 6 jobs that actually entered a bay on this reading (not layout z-shifts).
     const moved = [];
@@ -822,12 +826,15 @@ function cranesBuild(S, pools, depth, next, first) {
     const h = clamp(Math.ceil(maxH + 2.4), 7.6, 17.5);
     // Light overhead runway rails with end portals only (no intermediate floor stanchions).
     const spanX = xMax - xMin, spanZ = zHi - zLo, xMid = (xMin + xMax) / 2;
+    const s0 = S.length;
     for (const z of [zLo, zHi]) box(S, xMid, h, z, spanX, 0.22, 0.16, C.post, -1, 0);
     for (const x of [xMin + 0.1, xMax - 0.1]) box(S, x, h + 0.04, zMid, 0.14, 0.18, spanZ, C.post, -1, 0);
     for (const x of [xMin + 0.15, xMax - 0.15]) for (const z of [zLo, zHi]) {
       box(S, x, 0, z, 0.18, h, 0.18, C.post, -1, 0);
       box(S, x, 0, z, 0.44, 0.1, 0.44, C.wire, -1, 0);
     }
+    // What a helicopter can fly into.
+    for (let i = s0; i < S.length; i++) craneSteel.push(S[i]);
     moved.sort((a, b) => b.to[3] - a.to[3] || a.from[0] - b.from[0]);
     const queue = moved.slice(0, 6);
     // Poised over longest waiter only when jobs wait and none got a runner in this reading (or on first load).
@@ -1072,7 +1079,7 @@ function axes() {
 function matrices() {
   const aspect = canvas.width / canvas.height, t = zoom / Math.tan(FOV / 2);
   // What is near is cut off closer by for one on the floor, who stands next to things, than for one high above it.
-  const NEAR = mode === 'walk' || trans ? clamp(cam.y * 0.05, 0.12, 3) : mode === 'cam' ? clamp(cam.y * 0.08, 0.15, 3) : (mode === 'fork' ? fork : heli).view === 'cab' ? 0.12 : clamp(cam.y * 0.05, 0.3, 2);
+  const NEAR = mode === 'walk' || trans ? clamp(cam.y * 0.05, 0.12, 3) : mode === 'cam' ? clamp(cam.y * 0.08, 0.15, 3) : riding().view === 'cab' ? 0.12 : clamp(cam.y * 0.05, 0.3, 2);
   const { f, s, u } = basis = axes();
   const e = [cam.x, cam.y, cam.z], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const view = [s[0], u[0], -f[0], 0, s[1], u[1], -f[1], 0, s[2], u[2], -f[2], 0, -dot(s, e), -dot(u, e), dot(f, e), 1];
@@ -1707,6 +1714,8 @@ function lightsUpload(blink, u) {
     const flash = now - fork.honkT < 280;
     push(fork.x + Math.cos(fork.yaw) * 5.2, fork.z + Math.sin(fork.yaw) * 5.2, flash ? 13.5 : 10.5, flash ? 1.45 : 0.95, warm);
   }
+  if (mode === 'trike') push(trike.x + Math.cos(trike.yaw) * 4.2, trike.z + Math.sin(trike.yaw) * 4.2, 7.5, 0.7, warm);
+  if (mode === 'gantry') push(gantry.x, gantry.z, 18, 0.85, warm);
   if (mode === 'heli' && heli.y < 60) push(heli.x + Math.cos(heli.yaw) * (3 + heli.y * 0.4), heli.z + Math.sin(heli.yaw) * (3 + heli.y * 0.4), 9 + heli.y * 0.5, 0.95, warm);
   for (const it of items.values()) {
     if (!it.beacon) continue;
@@ -1900,7 +1909,7 @@ function draw(blink) {
   matrices();
   const M = [], F = [], now = performance.now(), builtBefore = jobs.boxes;
   jobsDraw(now);
-  if (cam.y < ROOF - 1) boardDraw(M);
+  if (roofed()) boardDraw(M);
   cranesDraw(M);
   robotsDraw(M, now);
   trucksDraw(M, F, now);
@@ -2434,7 +2443,7 @@ function pick(px, py, reach) {
     if (t < at) { at = t; best = it; }
   }
   for (const p of scene.picks) {
-    if (p.roof && cam.y >= ROOF - 1) continue;
+    if (p.roof && !roofed()) continue;
     const t = hit(d, p.lo, p.hi);
     if (t < at) { at = t; best = p; }
   }
@@ -2551,13 +2560,13 @@ addEventListener('keydown', e => {
     return replayShow(now + (k === ',' ? -1 : 1), k === ',');
   }
   if (k === '/' && onFloor(e)) { e.preventDefault(); return findOpen(); }
-  if (k === 'f' && onFloor(e)) return toggleDrive();
-  if (k === 'h' && fork.on && onFloor(e)) return forkHonk();
+  if ('fblg'.includes(k) && onFloor(e)) return toggleRide({ f: 'fork', b: 'trike', l: 'lift', g: 'gantry' }[k]);
+  if (k === 'h' && riding() && riding().horn && onFloor(e)) return riding().horn();
   if (k === 'i' && onFloor(e)) return panels();
   if (k === 'Enter' && onFloor(e)) { e.preventDefault(); return enterKey(); }
-  if (k === 'v' && (mode === 'fork' || mode === 'heli') && onFloor(e)) return viewToggle();
+  if (k === 'v' && riding() && onFloor(e)) return viewToggle();
   if (k === 'Escape' && find.open) return findClose();
-  if (k === 'Escape' && (mode === 'fork' || mode === 'heli')) return walkStart();
+  if (k === 'Escape' && riding()) return walkStart();
   const was = takeOver();
   if (k === 'Escape') return was || select(null, null);
   if (!onFloor(e)) return;
@@ -2668,6 +2677,44 @@ function soundHorn(x, z, low) {
   const f1 = low ? 220 : 330, f2 = low ? 262 : 415;
   soundTone(p, 'sawtooth', f1, f1 * 0.99, at, 0.26, 0.12);
   soundTone(p, 'sawtooth', f2, f2 * 0.99, at, 0.26, 0.11);
+}
+function soundBell(x, z) {
+  if (!snd.on || !snd.ac) return;
+  const at = snd.ac.currentTime + 0.01, p = soundPanner(x, z, 1.2);
+  for (const off of [0, 0.11]) {
+    soundTone(p, 'sine', 1920, 1914, at + off, 0.28, 0.13);
+    soundTone(p, 'sine', 3860, 3845, at + off, 0.16, 0.05);
+    soundNoise(p, 5200, 5.0, at + off, 0.016, 0.04);
+  }
+}
+function soundBeep(x, z) {
+  if (!snd.on || !snd.ac) return;
+  const at = snd.ac.currentTime + 0.01, p = soundPanner(x, z, 0.6);
+  soundTone(p, 'sine', 1180, 1180, at, 0.13, 0.09);
+  soundTone(p, 'triangle', 2360, 2360, at, 0.11, 0.025);
+}
+function soundChime(x, z) {
+  if (!snd.on || !snd.ac) return;
+  const at = snd.ac.currentTime + 0.01, p = soundPanner(x, z, 1.4);
+  soundTone(p, 'sine', 660, 658, at, 0.24, 0.1);
+  soundTone(p, 'sine', 880, 876, at + 0.14, 0.34, 0.11);
+}
+function soundStrike(x, z) {
+  if (!snd.on || !snd.ac) return;
+  const at = snd.ac.currentTime + 0.01, p = soundPanner(x, z, 1.5);
+  soundNoise(p, 2600, 2.4, at, 0.12, 0.2);
+  soundTone(p, 'triangle', 480, 140, at, 0.18, 0.18);
+  soundTone(p, 'sine', 1240, 920, at, 0.22, 0.11);
+}
+function soundCrash(x, z) {
+  if (!snd.on || !snd.ac) return;
+  const at = snd.ac.currentTime + 0.01, p = soundPanner(x, z, 2.4);
+  soundTone(p, 'sawtooth', 115, 32, at, 0.42, 0.22);
+  soundTone(p, 'sine', 78, 28, at, 0.5, 0.2);
+  soundNoise(p, 820, 0.9, at, 0.32, 0.22);
+  soundNoise(p, 2400, 2.2, at, 0.14, 0.16);
+  soundNoise(p, 1750, 2.8, at + 0.22, 0.09, 0.1);
+  soundNoise(p, 1300, 3.0, at + 0.38, 0.07, 0.06);
 }
 function soundWhistle(x, z, at) {
   const p = soundPanner(x, z);
@@ -2813,8 +2860,10 @@ function soundStep(blinkEdge) {
 
 // ---- The supervisor: whoever looks at the floor is somebody on it. When the
 // page opens they stand on the concourse by the pull requests, 1.7 m tall, and
-// walk. A forklift and a helicopter are parked next to them: Enter gets into
-// the one that is near, and out of it again, and it stays where it was left.
+// walk. Vehicles are parked next to them: Enter gets into the one that is
+// near, and out of it again, and it stays where it was left. A forklift, a
+// tricycle and a scissor lift are what a hall has; the helicopter is what this
+// one has as well, and the page says where it matters that it should not.
 // The camera of the viewpoints, the tour and the search is another thing: it
 // leaves the supervisor where they stand, and Enter goes back to them.
 const EYE = 1.7, REACH = 6;
@@ -2860,26 +2909,37 @@ function freeOf(x, z, r, tall, self) {
       if (it.kind === 'gone' || (high && (v[6] < 0.05 || v[1] > 0.3))) continue;
       out(v[0] - h, v[0] + h, v[2] - d, v[2] + d);
     }
-    if (self !== fork) out(fork.x - 0.9, fork.x + 0.9, fork.z - 0.9, fork.z + 0.9);
-    if (self !== heli && heli.y < tall) out(heli.x - 1.3, heli.x + 1.3, heli.z - 1.3, heli.z + 1.3);
+    for (const v of Object.values(VEH)) if (v !== self && (v.y || 0) < tall) out(v.x - v.r, v.x + v.r, v.z - v.r, v.z + v.r);
+    // And the post of the sign at the pad, and the boarding lift of the gantry.
+    if (park) {
+      out(park.sign.x - 0.15, park.sign.x + 0.15, park.sign.z - 0.15, park.sign.z + 0.15);
+      out(park.gantry.x - 0.75, park.gantry.x + 0.75, park.gantry.z - 0.75, park.gantry.z + 0.75);
+    }
   }
   return [x, z];
 }
 // Where the supervisor starts and the vehicles are parked. The supervisor stands
 // between the staged jobs of the two pull requests in the middle and looks
 // east, the way the jobs go: over the concourse to the lanes and the runners.
-// The forklift waits where that aisle opens, the helicopter on its pad next to it.
+// The forklift and the tricycle wait to either side of where that aisle opens,
+// the tricycle first. The scissor lift is behind the lookout, and the helicopter
+// on its pad to the north, with the sign that says what the hall thinks of it.
 function parkBuild() {
   parkScene = scene;
   solidsBuild();
   hallBuild();
   const x = scene.xStaged, z = scene.P.length % 2 ? ROW / 2 : 0, [sx, sz] = freeOf(x - 7, z, 0.35, EYE + 0.2);
-  park = { spawn: { x: sx, z: sz, yaw: 0 }, fork: { x: x + 9, z: z + 2.6, yaw: 0 }, heli: { x: x + Math.max(8, APRON / 2 + 1), z: z - 12, yaw: 0 },
+  const hx = x + Math.max(8, APRON / 2 + 1);
+  park = { spawn: { x: sx, z: sz, yaw: 0 }, fork: { x: x + 9, z: z + 2.6, yaw: 0 }, trike: { x: x + 5, z: z - 2.6, yaw: 0 }, lift: { x: x + 9, z: z + 13, yaw: 0 },
+    gantry: { x: x + 15, z: z + 13, yaw: 0 }, heli: { x: hx, z: z - 12, yaw: 0 }, sign: { x: hx - 6.1, z: z - 5.9 },
     look: { x0: x + 4, x1: x + 11, x2: x + 16, z: z + 7.6, sw: 1.7, dw: 4, h: 4 } };
-  if (fork.home) Object.assign(fork, park.fork);
-  if (heli.home) Object.assign(heli, park.heli);
-  // What it stood on may be gone.
-  else if (heli.y > 0 && mode !== 'heli') heli.landing = true;
+  for (const name in VEH) if (VEH[name].home) Object.assign(VEH[name], park[name]);
+  if (plan) {
+    gantry.x = clamp(gantry.x, plan.gx0 + 2.5, plan.gx1 - 2.5);
+    gantry.z = clamp(gantry.z, plan.gz0 + 2.5, plan.gz1 - 2.5);
+  }
+  // What the helicopter stood on may be gone.
+  if (!heli.home && heli.y > 0 && mode !== 'heli') heli.landing = true;
   if (!me.born) Object.assign(me, park.spawn, { pitch: 0, born: true });
   else if (mode === 'walk') { me.h = 0; [me.x, me.z] = freeOf(me.x, me.z, 0.35, EYE + 0.2); }
 }
@@ -2934,7 +2994,7 @@ function lookoutDraw(M, paint) {
 // the tip is then for what is in the middle of the view and near, with a dot there.
 let mouseAt = 0, gazeAt = 0, gazing = false, gazed = null;
 function gaze(now) {
-  const el = $('aim'), on = (mode === 'walk' || mode === 'fork' && fork.view === 'cab') && !trans && !tour && !ride && !pointers.size && now - mouseAt > 1500;
+  const el = $('aim'), on = (mode === 'walk' || riding() && riding() !== heli && riding().view === 'cab') && !trans && !tour && !ride && !pointers.size && now - mouseAt > 1500;
   if (el.hidden === on) el.hidden = !on;
   if (!on) {
     if (gazing) { gazing = false; gazed = null; $('tip').hidden = true; if (hovered) { hovered = null; need = true; } }
@@ -2959,6 +3019,9 @@ function gaze(now) {
 // walls, so that the lorries and trains can leave, and it is only drawn for
 // one who is under its roof: from above it would lie over the floor.
 const ROOF = 30;
+// Whether it is drawn: also for the camera that follows the helicopter from over the roof while that is under it, as its
+// pilot has to see what is in the way.
+const roofed = () => cam.y < ROOF - 1 || mode === 'heli' && heli.under;
 function hallBuild() {
   const L = [], grid = 24, steel = C.post.map((c, i) => (c + C.sky[i]) / 2), lamp = [1, 0.96, 0.84];
   let x0 = scene.xStaged - 20, x1 = scene.xDone + 20;
@@ -2979,13 +3042,21 @@ function hallBuild() {
   for (let i = 0; i <= nx; i++) {
     const x = x0 + i * grid;
     if (i % 2 === 0) box(L, x, ROOF + 0.7, z0 + deep / 2, 0.3, 0.3, deep, steel, -1, 0);
-    for (const z of [z0, z0 + deep]) box(L, x, 0, z, 0.9, ROOF, 0.9, steel, -1, 0);
+    for (const z of [z0, z0 + deep]) {
+      box(L, x, 0, z, 0.9, ROOF, 0.9, steel, -1, 0);
+      // Corbel bracket on each perimeter column carrying the gantry runway rail.
+      box(L, x, GANTRY_RAIL - 0.5, z + (z === z0 ? 0.65 : -0.65), 0.36, 0.5, 1.3, steel, -1, 0);
+    }
   }
+  // Twin steel runway rails for the overhead gantry along the north and south sides, below the lamps.
+  const gx0 = x0 + 1.1, gx1 = x0 + wide - 1.1, gz0 = z0 + 1.1, gz1 = z0 + deep - 1.1;
+  for (const gz of [gz0, gz1]) box(L, xm, GANTRY_RAIL, gz, gx1 - gx0, 0.42, 0.28, C.wire, -1, 0);
   if (!hall) hall = batch(cubeMesh(), gl.TRIANGLES);
   // And what hangs from it.
   for (const v of scene.hung) L.push(v);
   hall.set(L, gl.STATIC_DRAW);
-  plan = { x0, z0, wide, deep, at: 0, last: '' };
+  // All of it, and the runways of the cranes, are in the way of one who flies.
+  plan = { x0, z0, wide, deep, gx0, gx1, gz0, gz1, at: 0, last: '', steel: L.concat(craneSteel) };
 }
 // The plan of the floor in the corner, for one who is on it and cannot see over
 // the crates: east is up, as one looks when the page opens. Every job is a dot
@@ -2996,8 +3067,8 @@ function planDraw(now) {
   const el = $('map'), show = mode !== 'cam' && !tour && !ride;
   if (el.hidden === show) el.hidden = !show;
   if (!show || !plan || now - plan.at < 100) return;
-  const v = mode === 'fork' ? fork : mode === 'heli' ? heli : me, yaw = mode === 'walk' ? me.yaw : v.yaw + look.yaw;
-  const state = [scene.total.newest, items.size, T.sky, v.x.toFixed(0), v.z.toFixed(0), yaw.toFixed(1), fork.x.toFixed(0), fork.z.toFixed(0), heli.x.toFixed(0), heli.z.toFixed(0), Math.floor(now / 1000)].join();
+  const v = riding() || me, yaw = mode === 'walk' ? me.yaw : v.yaw + look.yaw, all = Object.values(VEH);
+  const state = [scene.total.newest, items.size, T.sky, v.x.toFixed(0), v.z.toFixed(0), yaw.toFixed(1), ...all.map(t => t.x.toFixed(0) + ' ' + t.z.toFixed(0)), Math.floor(now / 1000)].join();
   if (state === plan.last) return;
   Object.assign(plan, { at: now, last: state });
   const ratio = devicePixelRatio || 1, W = el.clientWidth || 300, H = Math.round(W * clamp(plan.wide / plan.deep, 0.35, 1.2)), c = el.getContext('2d');
@@ -3017,7 +3088,7 @@ function planDraw(now) {
     const t = it.now, s = Math.max(t[3], it.kind === 'run' ? BAY * 0.8 : 1.2) / 2;
     rect(t[0] - s, t[0] + s, t[2] - s, t[2] + s, it.color, 1.5);
   }
-  for (const t of [fork, heli]) if (t !== v) rect(t.x - 2, t.x + 2, t.z - 2, t.z + 2, PAINT, 4);
+  for (const t of all) if (t !== v) rect(t.x - 2, t.x + 2, t.z - 2, t.z + 2, PAINT, 4);
   // Whoever looks, as an arrow that points where they look.
   c.save();
   c.translate(px(v.z), py(v.x));
@@ -3034,27 +3105,61 @@ function planClick(e) {
   walkStart([plan.x0 + plan.wide / 2 - (e.offsetY - el.clientHeight / 2) / k, plan.z0 + plan.deep / 2 + (e.offsetX - el.clientWidth / 2) / k]);
   trans = null;
 }
-// The painted bay of the forklift and the pad of the helicopter, and the shadows of the two.
+// The painted bays of the vehicles and the pad of the helicopter, and their shadows.
 function padsDraw(M) {
   if (!park) return;
   const paint = PAINT.map(c => c * (night || darkQuery.matches ? 0.62 : 0.95)), line = (x, z, sx, sz) => box(M, x, 0.006, z, sx, 0.012, sz, paint, -1, 0);
-  const f = park.fork, h = park.heli;
-  for (const s of [-1, 1]) { line(f.x, f.z + s * 1.5, 4.6, 0.14); line(f.x + s * 2.3, f.z, 0.14, 3.14); }
+  const h = park.heli;
+  // A bay, `long` from west to east and `wide` across.
+  const bay = (p, long, wide) => { for (const s of [-1, 1]) { line(p.x, p.z + s * wide / 2, long, 0.14); line(p.x + s * long / 2, p.z, 0.14, wide + 0.14); } };
+  bay(park.fork, 4.6, 3);
+  bay(park.trike, 3, 2);
+  bay(park.lift, 4.2, 2.8);
+  bay(park.gantry, 2.8, 2.8);
+  // Painted pedestrian walkway from the spawn to the safe vehicles, with a crossing at the forklift's aisle.
+  const sp = park.spawn, xSp = scene.xStaged + 2.65, ww = 1.3, hw = ww / 2;
+  const wx0 = Math.min(sp.x - 1.5, xSp - hw - 2), wx1 = xSp - hw;
+  for (const s of [-1, 1]) line((wx0 + wx1) / 2, sp.z + s * hw, wx1 - wx0, 0.12);
+  const zn = park.trike.z - 0.7, fz0 = park.fork.z - 1.5, fz1 = park.fork.z + 1.5;
+  const bz = park.lift.z - 2.3, bw = 1.1, b0 = bz - bw / 2, b1 = bz + bw / 2;
+  const seg = (x, a, b) => { if (b > a + 0.05) line(x, (a + b) / 2, 0.12, b - a); };
+  seg(xSp - hw, zn, sp.z - hw);
+  seg(xSp - hw, sp.z + hw, b1);
+  line(xSp, zn, ww + 0.12, 0.12);
+  seg(xSp + hw, park.trike.z + 0.7, fz0);
+  seg(xSp + hw, fz1, park.look.z - 0.85);
+  seg(xSp + hw, park.look.z + 0.85, b0);
+  // Zebra stripes across the forklift's aisle.
+  for (let cz = fz0 + 0.3; cz <= fz1 - 0.25; cz += 0.6) line(xSp, cz, ww - 0.24, 0.24);
+  // Branch east between the lookout and the bays, leading to the scissor lift and gantry lift.
+  const bx1 = park.gantry.x + 0.6;
+  line((xSp + hw + bx1) / 2, b0, bx1 - (xSp + hw), 0.12);
+  line((xSp - hw + bx1) / 2, b1, bx1 - (xSp - hw), 0.12);
+  line(bx1, bz, 0.12, bw + 0.12);
   for (const s of [-1, 1]) { line(h.x, h.z + s * 5.5, 11.14, 0.14); line(h.x + s * 5.5, h.z, 0.14, 11); line(h.x, h.z + s * 1.4, 4.4, 0.6); }
   line(h.x, h.z, 0.6, 2.2);
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(M, h.x + sx * 5.5, 0, h.z + sz * 5.5, 0.3, 0.28, 0.3, paint, -1, 6);
+  // The lamps at the corners of the pad are red and blink for as long as the rotor turns, and while a wreck lies in the hall.
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(M, h.x + sx * 5.5, 0, h.z + sz * 5.5, 0.3, 0.28, 0.3, heli.rpm || heli.wreck ? NO : paint, -1, heli.rpm || heli.wreck ? 2 : 6);
   lookoutDraw(M, paint);
   box(M, fork.x, 0.032, fork.z, 2.2, 0.004, 2.2, C.floor, -1, 4);
+  box(M, trike.x, 0.032, trike.z, 1.5, 0.004, 1.5, C.floor, -1, 4);
+  box(M, lift.x, 0.032, lift.z, 2.9, 0.004, 2.9, C.floor, -1, 4);
   if (heli.y < 30) { const s = 5 * (1 - heli.y / 40); box(M, heli.x, 0.005, heli.z, s, 0.006, s, C.floor, -1, 4); }
 }
 
 // Sets how one gets around, and what the page says about it.
+const UNSAFE = 'Flying in a warehouse does not meet the safety standards';
 const HELP = {
   cam: 'Drag to look · W A S D to move · scroll to zoom · click a box · Enter to walk · ? for all keys',
   walk: 'W A S D to walk · Shift to run · drag to look · scroll for a closer look · Enter gets into a vehicle · ? for all keys',
   fork: 'W S to drive · A D to steer · Q E for the forks · H honks · V changes the view · Enter gets out',
+  trike: 'W to pedal · S brakes · A D to steer · H rings the bell · Shift for speed · V changes the view · Enter gets off',
+  lift: 'E Q raise and lower the platform · W S to drive · A D to steer · V changes the view · Enter lowers it and gets off',
+  gantry: 'W A S D to glide on the rails · E Q for height · Shift for speed · H chimes · V changes the view · Enter returns to the floor',
   heli: 'W S to fly on or back · A D to turn · E Q up and down · Shift for speed · V changes the view · Enter lands and gets out',
 };
+// The vehicle one is in, if any.
+function riding() { return VEH[mode] || null; }
 function modeSet(m) {
   mode = m;
   fork.on = m === 'fork';
@@ -3064,21 +3169,26 @@ function modeSet(m) {
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   }
   if (!matchMedia('(pointer: coarse)').matches) $('help').textContent = HELP[m];
-  $('drive').classList.toggle('on', m === 'fork');
-  $('flyb').classList.toggle('on', m === 'heli');
+  for (const name in VEH) $(VEH[name].button).classList.toggle('on', m === name);
   $('prompt').hidden = true;
   view();
   need = true;
 }
 // Out of the vehicle one is in, if any: the supervisor then stands at its left.
 function leave() {
-  const v = mode === 'fork' ? fork : mode === 'heli' ? heli : null;
+  const v = riding();
   if (!v) return;
-  const d = v === fork ? 1.6 : 2.4;
-  [me.x, me.z] = freeOf(v.x + Math.sin(v.yaw) * d, v.z - Math.cos(v.yaw) * d, 0.35, EYE + 0.2);
+  if (v === gantry && gantry.back) {
+    Object.assign(me, gantry.back, { pitch: 0 });
+    gantry.vx = gantry.vz = gantry.vy = 0;
+    return;
+  }
+  // Out of a wreck one gets well clear of it, and looks back at it.
+  const out = v.wreck ? 8 : v.out;
+  [me.x, me.z] = freeOf(v.x + Math.sin(v.yaw) * out, v.z - Math.cos(v.yaw) * out, 0.35, EYE + 0.2);
   me.h = 0;
-  Object.assign(me, { yaw: v.yaw + look.yaw * (v.view === 'cab'), pitch: 0 });
-  if (v === fork) fork.speed = fork.hop = fork.hopV = 0;
+  Object.assign(me, { yaw: v.wreck ? Math.atan2(v.z - me.z, v.x - me.x) : v.yaw + look.yaw * (v.view === 'cab'), pitch: 0 });
+  if ('speed' in v) v.speed = v.hop = v.hopV = 0;
 }
 // The camera is on its own from here: for a viewpoint, the tour, a ride or the search.
 function toCam() {
@@ -3090,7 +3200,9 @@ function toCam() {
 function walkStart(at) {
   if (!scene) return;
   takeOver();
-  if (mode === 'heli' && heli.y - heliGround() > 0.3) { heli.landing = true; return; }
+  // Nobody gets out in the air: the helicopter is landed first and the platform of the lift let down.
+  if (mode === 'heli' && !heli.wreck && heli.y - heliGround() > 0.3) { heli.landing = true; return; }
+  if (mode === 'lift' && lift.h > 0.3) { lift.off = true; return; }
   leave();
   if (at) { me.h = 0; [me.x, me.z] = freeOf(at[0], at[1], 0.35, EYE + 0.2); }
   trans = { from: { ...cam }, t: 0, dur: 0.7 };
@@ -3101,40 +3213,55 @@ function getIn(what) {
   takeOver();
   if (mode === what) return;
   leave();
-  const v = what === 'fork' ? fork : heli;
+  // Of a helicopter that crashed there is another on the pad.
+  if (what === 'heli' && heli.wreck) heliReset();
+  const v = VEH[what];
+  if (what === 'gantry') gantry.back = { x: me.x, z: me.z, h: me.h, yaw: me.yaw };
   v.home = false;
+  lift.off = false;
   look.yaw = look.pitch = 0;
   trans = { from: { ...cam }, t: 0, dur: 0.6 };
   modeSet(what);
 }
-// The vehicles as things that can be pointed at.
+// The vehicles as things that can be pointed at, and the sign at the pad.
 function vehiclePicks() {
   const out = [], p = { name: 'Not a job' };
-  if (mode !== 'fork') out.push({ lo: [fork.x - 1, 0, fork.z - 1], hi: [fork.x + 1, 2.2, fork.z + 1],
-    info: { p, title: 'The forklift', lines: ['Walk up to it and press Enter to drive it, or press F'] } });
-  if (mode !== 'heli') out.push({ lo: [heli.x - 1.6, heli.y, heli.z - 1.6], hi: [heli.x + 1.6, heli.y + 2.8, heli.z + 1.6],
-    info: { p, title: 'The helicopter', lines: ['Walk up to it and press Enter to fly it'] } });
+  for (const name in VEH) {
+    const v = VEH[name], y = v.y || 0;
+    if (mode !== name && (!(v.y > 1) || roofed())) out.push({ lo: [v.x - v.grab, y, v.z - v.grab], hi: [v.x + v.grab, y + v.top(), v.z + v.grab], info: { p, title: v.title, lines: v.lines } });
+  }
+  if (park) {
+    out.push({ lo: [park.sign.x - 0.15, 0, park.sign.z - 1], hi: [park.sign.x + 0.15, SIGN + 1, park.sign.z + 1],
+      info: { p, title: 'No flying', lines: [UNSAFE] } });
+    if (mode !== 'gantry' && roofed()) out.push({ lo: [park.gantry.x - 0.85, 0, park.gantry.z - 0.85], hi: [park.gantry.x + 0.85, 2.6, park.gantry.z + 0.85],
+      info: { p, title: gantry.title, lines: gantry.lines } });
+  }
   return out;
 }
+// The vehicle within reach of the one who walks: the nearest, and of two as near the one that is safer.
 function nearVehicle() {
   if (me.h > 0.9) return null;
-  const df = Math.hypot(fork.x - me.x, fork.z - me.z), dh = heli.y < 1 ? Math.hypot(heli.x - me.x, heli.z - me.z) : Infinity;
-  return Math.min(df, dh) > REACH ? null : df <= dh ? 'fork' : 'heli';
+  let best = null, at = Infinity;
+  for (const name in VEH) {
+    const v = VEH[name], pt = v.dock ? v.dock() : v;
+    const d = pt && (pt.y || 0) < 1 && !v.wreck ? Math.hypot(pt.x - me.x, pt.z - me.z) : Infinity;
+    if (d <= REACH && d < at) { at = d; best = name; }
+  }
+  return best;
 }
 function enterKey() {
-  if (mode === 'fork' || mode === 'heli' || mode === 'cam') return walkStart();
+  if (riding() || mode === 'cam') return walkStart();
   const v = nearVehicle();
   if (v) getIn(v);
 }
 function viewToggle() {
-  const v = mode === 'fork' ? fork : heli;
+  const v = riding();
   v.view = v.view === 'cab' ? 'chase' : 'cab';
   look.yaw = look.pitch = 0;
   trans = { from: { ...cam }, t: 0, dur: 0.4 };
   need = true;
 }
-function toggleDrive() { mode === 'fork' ? walkStart() : getIn('fork'); }
-function toggleFly() { mode === 'heli' ? walkStart() : getIn('heli'); }
+function toggleRide(what) { mode === what ? walkStart() : getIn(what); }
 
 function walkStep(dt, fast, has) {
   const turn = has('ArrowRight') - has('ArrowLeft'), f = has('w', 'ArrowUp') - has('s', 'ArrowDown'), s = has('d') - has('a');
@@ -3156,19 +3283,18 @@ function poseStep(dt) {
   if (mode === 'walk') {
     want = { x: me.x, y: me.h + EYE + (still.matches ? 0 : Math.abs(Math.sin(me.bob)) * 0.025), z: me.z, yaw: me.yaw, pitch: me.pitch };
   } else {
-    const v = mode === 'fork' ? fork : heli, a = v.yaw + look.yaw;
+    // Each vehicle says where its seat is, and from where it is seen from behind: `back` and `up` from
+    // where it is at height `y`, looking at a point `ahead` of it and `aim` high.
+    const v = riding(), a = v.yaw + look.yaw, p = v.pose();
     if (v.view === 'cab') {
-      const seat = v === fork ? matAt(forkMat(), -0.32, 1.6, 0) : matAt(heliMat(), 1.5, 1.62, 0);
-      want = { x: seat[0], y: seat[1], z: seat[2], yaw: a, pitch: look.pitch + (v === heli ? heli.pitch * 0.5 - 0.1 - Math.min(0.5, heli.y / 100) : 0) };
+      want = { x: p.seat[0], y: p.seat[1], z: p.seat[2], yaw: a, pitch: look.pitch + p.tilt };
     } else {
-      // From behind: the forklift from close by, the helicopter from further and from higher the higher it flies, to see the floor under it.
-      const y = v === fork ? 0 : heli.y, high = Math.min(y, 80), back = v === fork ? 6.4 : 12, up = v === fork ? 3.3 : 4.5 + high * 0.22, ahead = v === fork ? 2.8 : 6 + high * 0.4;
-      const b = a - (v === heli ? 0.22 : 0);
-      want = lookFrom([v.x - Math.cos(b) * back, Math.max(0.6, y + up + look.pitch * back * 0.6), v.z - Math.sin(b) * back],
-        [v.x + Math.cos(v.yaw) * ahead, v === fork ? 1.05 : y + 1.5 - high * 0.16, v.z + Math.sin(v.yaw) * ahead]);
+      const b = a - p.side;
+      want = lookFrom([v.x - Math.cos(b) * p.back, Math.max(0.6, p.y + p.up + look.pitch * p.back * 0.6), v.z - Math.sin(b) * p.back],
+        [v.x + Math.cos(v.yaw) * p.ahead, p.aim, v.z + Math.sin(v.yaw) * p.ahead]);
       follow = !trans;
       // The view from behind swings back by itself while it moves.
-      if (!pointers.size && Math.abs(v === fork ? fork.speed : heli.vf) > 1) { look.yaw *= Math.exp(-dt * 1.5); look.pitch *= Math.exp(-dt * 1.5); }
+      if (!pointers.size && Math.abs(p.speed) > 1) { look.yaw *= Math.exp(-dt * 1.5); look.pitch *= Math.exp(-dt * 1.5); }
     }
   }
   const turn = Math.atan2(Math.sin(want.yaw - cam.yaw), Math.cos(want.yaw - cam.yaw));
@@ -3198,19 +3324,54 @@ function playerStep(dt, fast, now) {
   if (mode === 'cam') camMove(dt, fast, has);
   else if (mode === 'walk' && !tour && !ride) walkStep(dt, fast, has);
   forkStep(dt, fast, now, has);
+  trikeStep(dt, fast, now, has);
+  liftStep(dt, fast, now, has);
+  gantryStep(dt, fast, now, has);
   heliStep(dt, fast, now, has);
   poseStep(dt);
   planDraw(now);
   gaze(now);
   const near = mode === 'walk' && nearVehicle(), el = $('prompt');
   if (el.hidden !== !near) el.hidden = !near;
-  if (near && el.dataset.what !== near) { el.dataset.what = near; el.lastChild.textContent = near === 'fork' ? ' drive the forklift' : ' fly the helicopter'; }
+  if (near && el.dataset.what !== near) { el.dataset.what = near; el.lastChild.textContent = VEH[near].prompt; }
+}
+// What has wheels goes on by its speed for `dt`, as far as what stands on the floor lets something of radius `r` that is `tall`.
+function roll(v, dt, r, tall) {
+  const nx = clamp(v.x + Math.cos(v.yaw) * v.speed * dt, scene.xStaged - 90, scene.xDone + 140), nz = clamp(v.z + Math.sin(v.yaw) * v.speed * dt, -scene.half - 70, scene.half + 70);
+  const ox = v.x, oz = v.z, k = park.look;
+  [v.x, v.z] = freeOf(nx, nz, r, tall, v);
+  // Nor into the stairs of the lookout, or the legs under its deck.
+  if (v.x > k.x0 - 0.9 && v.x < k.x2 + 0.9 && Math.abs(v.z - k.z) < k.dw / 2 + 0.9) [v.x, v.z] = [ox, oz];
+  // It stands against something.
+  if (Math.hypot(v.x - nx, v.z - nz) > 1e-4) v.speed *= Math.exp(-6 * dt);
+}
+// And it hops when it crosses one of the belts, which are 0.32 m high: up at `kick`, with `keep` of its speed left.
+function hop(v, dt, kick, keep) {
+  if (v.hop > 0 || v.hopV > 0) {
+    v.hop += v.hopV * dt;
+    v.hopV -= 18 * dt;
+    if (v.hop <= 0) { v.hop = 0; v.hopV = 0; }
+  } else if (Math.abs(v.speed) > 1.2 && !still.matches) {
+    const trunk = scene.xDone - APRON + 5;
+    const hitBelt = Math.abs(v.x - trunk) < 0.75
+      || (v.x > trunk - 0.5 && v.x < scene.xDone + 20 && scene.P.some(p => p.beltZ !== undefined && Math.abs(v.z - p.beltZ) < 0.65))
+      || (v.x > 0 && v.x < trunk + 0.5 && scene.pools.some(q => q.beltZ !== undefined && Math.abs(v.z - q.beltZ) < 0.65));
+    if (hitBelt) {
+      v.hopV = kick;
+      v.speed *= keep;
+      if (snd.on && snd.ac) soundTone(soundPanner(v.x, v.z), 'triangle', 145, 62, snd.ac.currentTime, 0.09, 0.14);
+    }
+  }
 }
 
 // ---- Forklift: a forklift to drive across the floor. Purely a toy: a crate it
 // bumps into wobbles and settles straight back, and its forks slide under a
 // box but can never move one, as only a reading moves a job.
-const fork = { on: false, home: true, view: 'cab', x: -2, z: 0, yaw: 0, speed: 0, steer: 0, lift: 0.14, honkT: -9999, hop: 0, hopV: 0 };
+const fork = { on: false, home: true, view: 'cab', x: -2, z: 0, yaw: 0, speed: 0, steer: 0, lift: 0.14, honkT: -9999, hop: 0, hopV: 0,
+  r: 0.9, grab: 1, out: 1.6, top: () => 2.2, button: 'drive', prompt: ' drive the forklift', from: 'from the forklift',
+  title: 'The forklift', lines: ['Walk up to it and press Enter to drive it, or press F'],
+  pose: () => ({ seat: matAt(forkMat(), -0.32, 1.6, 0), tilt: 0, y: 0, back: 6.4, up: 3.3, ahead: 2.8, aim: 1.05, side: 0, speed: fork.speed }),
+  horn: forkHonk };
 let wobActive = false;
 function wobPos(it, now) {
   if (!it.wob) return it.now;
@@ -3240,29 +3401,8 @@ function forkStep(dt, fast, now, has) {
   fork.yaw += turn * (Math.abs(fork.speed) > 0.3 ? 1.95 : 1.1) * dir * dt;
   fork.steer += (turn - fork.steer) * Math.min(1, dt * 10);
   const cos = Math.cos(fork.yaw), sin = Math.sin(fork.yaw);
-  const nx = clamp(fork.x + cos * fork.speed * dt, scene.xStaged - 90, scene.xDone + 140), nz = clamp(fork.z + sin * fork.speed * dt, -scene.half - 70, scene.half + 70);
-  const ox = fork.x, oz = fork.z, k = park.look;
-  [fork.x, fork.z] = freeOf(nx, nz, 0.8, 2.2, fork);
-  // Nor into the stairs of the lookout, or the legs under its deck.
-  if (fork.x > k.x0 - 0.9 && fork.x < k.x2 + 0.9 && Math.abs(fork.z - k.z) < k.dw / 2 + 0.9) [fork.x, fork.z] = [ox, oz];
-  // It stands against something.
-  if (Math.hypot(fork.x - nx, fork.z - nz) > 1e-4) fork.speed *= Math.exp(-6 * dt);
-  // A hop when crossing one of the belts, which are 0.32 m high.
-  if (fork.hop > 0 || fork.hopV > 0) {
-    fork.hop += fork.hopV * dt;
-    fork.hopV -= 18 * dt;
-    if (fork.hop <= 0) { fork.hop = 0; fork.hopV = 0; }
-  } else if (Math.abs(fork.speed) > 1.2 && !still.matches) {
-    const trunk = scene.xDone - APRON + 5;
-    const hitBelt = Math.abs(fork.x - trunk) < 0.75
-      || (fork.x > trunk - 0.5 && fork.x < scene.xDone + 20 && scene.P.some(p => p.beltZ !== undefined && Math.abs(fork.z - p.beltZ) < 0.65))
-      || (fork.x > 0 && fork.x < trunk + 0.5 && scene.pools.some(q => q.beltZ !== undefined && Math.abs(fork.z - q.beltZ) < 0.65));
-    if (hitBelt) {
-      fork.hopV = 2.6;
-      fork.speed *= 0.86;
-      if (snd.on && snd.ac) soundTone(soundPanner(fork.x, fork.z), 'triangle', 145, 62, snd.ac.currentTime, 0.09, 0.14);
-    }
-  }
+  roll(fork, dt, 0.8, 2.2);
+  hop(fork, dt, 2.6, 0.86);
   if (accel && Math.abs(fork.speed) > 1.8 && !still.matches && Math.random() < dt * 18) {
     const side = Math.random() < 0.5 ? -0.52 : 0.52;
     sparks.push({ x: fork.x - cos * 0.65 - sin * side, y: 0.08, z: fork.z - sin * 0.65 + cos * side,
@@ -3288,6 +3428,14 @@ function forkStep(dt, fast, now, has) {
     }
   }
   if (accel || turn || liftDir || fork.speed || fork.hop || now - fork.honkT < 350) need = true;
+}
+// The supervisor as boxes, standing at (x, y) of a list: boots, a vest and a hard hat.
+function figure(L, x, y) {
+  for (const z of [-0.1, 0.1]) box(L, x, y, z, 0.16, 0.86, 0.15, C.wire, -1, 0);
+  box(L, x, y + 0.86, 0, 0.24, 0.6, 0.42, PAINT, -1, 0);
+  for (const z of [-0.27, 0.27]) box(L, x, y + 0.9, z, 0.12, 0.54, 0.1, PAINT, -1, 0);
+  box(L, x, y + 1.48, 0, 0.2, 0.22, 0.2, [0.78, 0.64, 0.52], -1, 0);
+  box(L, x + 0.02, y + 1.68, 0, 0.3, 0.1, 0.28, [0.95, 0.95, 0.92], -1, 0);
 }
 // The boxes of the forklift, from where it stands, with +x to its front.
 function forkParts(L, now) {
@@ -3315,11 +3463,166 @@ function forkParts(L, now) {
   }
 }
 
+// ---- Tricycle: the works tricycle of a large plant, with a bell, a tray
+// behind the saddle and a flag on a rod, to be seen over the crates. It is how
+// one crosses a hall in a hurry and within the safety standards: on the floor,
+// on three wheels. It turns as far as it goes, so not where it stands.
+const trike = { home: true, view: 'chase', x: 0, z: 0, yaw: 0, speed: 0, steer: 0, spin: 0, crank: 0, bellT: -9999, hop: 0, hopV: 0,
+  r: 0.7, grab: 0.8, out: 1.1, top: () => 1.25, button: 'cycle', prompt: ' ride the tricycle', from: 'from the tricycle',
+  title: 'The tricycle', lines: ['Walk up to it and press Enter to ride it, or press B', 'A way across the hall that meets the safety standards'],
+  pose: () => ({ seat: matAt(trikeMat(), -0.1, 1.62, 0), tilt: 0, y: 0, back: 5, up: 2.7, ahead: 2.4, aim: 0.95, side: 0, speed: trike.speed }),
+  horn: trikeBell };
+const trikeMat = () => modelMat(trike.x, trike.hop, trike.z, trike.yaw, 0, 0);
+function trikeBell() {
+  trike.bellT = performance.now();
+  soundBell(trike.x, trike.z);
+  need = true;
+}
+function trikeStep(dt, fast, now, has) {
+  if (mode !== 'trike') return;
+  const push = has('w', 'ArrowUp') - has('s', 'ArrowDown'), turn = has('d', 'ArrowRight') - has('a', 'ArrowLeft'), top = fast ? 15 : 9;
+  // Pedalled on; braked, and from a stand pushed back with the feet; left alone it rolls out.
+  if (push > 0 && trike.speed < top) trike.speed = Math.min(top, trike.speed + (fast ? 12 : 8) * dt);
+  else if (push < 0) trike.speed = trike.speed > 0.2 ? Math.max(0, trike.speed - 16 * dt) : Math.max(-2, trike.speed - 5 * dt);
+  else trike.speed *= Math.exp(-(trike.speed > top ? 2 : 0.7) * dt);
+  if (Math.abs(trike.speed) < 0.05 && !push) trike.speed = 0;
+  trike.steer += (turn - trike.steer) * Math.min(1, dt * 8);
+  trike.yaw += trike.steer * clamp(trike.speed * 0.6, -1.2, 2.2) * dt;
+  roll(trike, dt, 0.6, 1.8);
+  hop(trike, dt, 1.8, 0.7);
+  trike.spin -= trike.speed * dt / 0.3;
+  if (push > 0) trike.crank -= Math.max(2.5, trike.speed * 0.9) * dt;
+  if (push || turn || trike.speed || trike.hop || Math.abs(trike.steer) > 0.01 || now - trike.bellT < 350) need = true;
+}
+// Its boxes but the wheels and what turns with the handlebar, from where it stands, with +x to its front.
+function trikeParts(L, now) {
+  const b = (x, y, z, sx, sy, sz, color, kind) => box(L, x, y, z, sx, sy, sz, color, -1, kind || 0);
+  b(0.08, 0.34, 0, 1.0, 0.07, 0.07, PAINT);
+  b(-0.12, 0.34, 0, 0.07, 0.58, 0.07, PAINT);
+  b(-0.16, 0.92, 0, 0.32, 0.07, 0.22, C.wire);
+  b(-0.55, 0.27, 0, 0.07, 0.07, 0.84, C.wire);
+  // The tray, which is empty: a box on this floor is a job.
+  b(-0.62, 0.48, 0, 0.64, 0.05, 0.62, PAINT);
+  for (const z of [-0.31, 0.31]) b(-0.62, 0.53, z, 0.64, 0.14, 0.04, PAINT);
+  for (const x of [-0.94, -0.3]) b(x, 0.53, 0, 0.04, 0.14, 0.66, PAINT);
+  b(-0.92, 0.53, -0.3, 0.025, 1.55, 0.025, C.wire);
+  b(-1.02, 1.9, -0.3, 0.2, 0.16, 0.02, PAINT);
+  // The pedals go around when they are trodden.
+  for (const s of [-1, 1]) b(0.14 + Math.cos(trike.crank) * 0.15 * s, 0.3 + Math.sin(trike.crank) * 0.15 * s, s * 0.14, 0.12, 0.03, 0.1, C.wire);
+  // The rider, who is only seen from behind.
+  if (mode === 'trike' && trike.view !== 'cab') {
+    b(-0.14, 0.99, 0, 0.24, 0.56, 0.4, PAINT);
+    for (const z of [-0.25, 0.25]) b(0.2, 1.22, z, 0.56, 0.1, 0.1, PAINT);
+    for (const s of [-1, 1]) {
+      b(0.03, 0.88, s * 0.13, 0.36, 0.13, 0.14, C.wire);
+      b(0.14 + Math.cos(trike.crank) * 0.05 * s, 0.33 + Math.sin(trike.crank) * 0.15 * s, s * 0.13, 0.12, 0.57 - Math.sin(trike.crank) * 0.15 * s, 0.12, C.wire);
+    }
+    b(-0.1, 1.56, 0, 0.2, 0.22, 0.2, [0.78, 0.64, 0.52]);
+    b(-0.08, 1.76, 0, 0.28, 0.1, 0.26, [0.95, 0.95, 0.92]);
+  }
+}
+// What turns with the handlebar, from the foot of the steering column.
+function trikeFront(L, now) {
+  const b = (x, y, z, sx, sy, sz, color, kind) => box(L, x, y, z, sx, sy, sz, color, -1, kind || 0);
+  b(0, 0.28, 0, 0.06, 0.82, 0.06, C.wire);
+  b(0, 1.08, 0, 0.06, 0.05, 0.62, C.wire);
+  for (const z of [-0.3, 0.3]) b(-0.03, 1.07, z, 0.12, 0.07, 0.1, C.wire);
+  const rung = now - trike.bellT < 280;
+  b(0, 1.13, 0.18, 0.08, 0.07, 0.08, rung ? [1.2, 1.2, 1.15] : [0.8, 0.82, 0.85], rung ? 6 : 0);
+  b(0.07, 0.84, 0, 0.1, 0.1, 0.1, mode === 'trike' ? [1.0, 0.96, 0.84] : C.post, mode === 'trike' ? 6 : 0);
+}
+// A quarter of a wheel of radius `r` on its axle: a square, of which four make it round enough. The
+// hub is square all the same, so that it shows when the wheel turns.
+function wheelParts(L, r) {
+  const s = r * Math.SQRT2;
+  box(L, 0, -s / 2, 0, s, s, 0.07, C.wire, -1, 0);
+  box(L, 0, -0.06, 0, 0.12, 0.12, 0.1, C.post, -1, 0);
+}
+
+// ---- Scissor lift: the floor from above without leaving it, which is what
+// the safety standards have for looking over the crates. Its platform goes up
+// to 9 m, inside a rail. Raised it only creeps, and one who gets off is first
+// let down, as is the platform when it is left up.
+const DECK = 1.1, LIFT_MAX = 9;   // how high the platform is when it is down, and how far it goes up from there
+const lift = { home: true, view: 'cab', x: 0, z: 0, yaw: 0, speed: 0, steer: 0, h: 0, off: false, beepT: 0, hop: 0, hopV: 0,
+  r: 1.3, grab: 1.3, out: 1.7, top: () => DECK + lift.h + 1.1, button: 'liftb', prompt: ' go up on the scissor lift', from: 'from the scissor lift',
+  title: 'The scissor lift', lines: ['Walk up to it and press Enter to go up on it, or press L', 'The way to see the floor from above that meets the safety standards'],
+  pose: () => ({ seat: matAt(liftMat(), 0.55, DECK + lift.h + EYE, 0), tilt: -Math.min(0.32, lift.h / 28), y: lift.h, back: 7.5 + lift.h * 0.55, up: 3.8 + lift.h * 0.2, ahead: 2.6 + lift.h * 0.5,
+    aim: 1.3 + lift.h * 0.8, side: 0, speed: lift.speed }) };
+const liftMat = () => modelMat(lift.x, 0, lift.z, lift.yaw, 0, 0);
+function liftStep(dt, fast, now, has) {
+  if (mode !== 'lift' && !lift.h) return;
+  const ridden = mode === 'lift' && !lift.off, was = lift.h;
+  const accel = ridden ? has('w', 'ArrowUp') - has('s', 'ArrowDown') : 0, turn = ridden ? has('d', 'ArrowRight') - has('a', 'ArrowLeft') : 0, up = ridden ? has('e', ' ') - has('q') : -1;
+  lift.h = clamp(lift.h + up * (ridden ? fast ? 3 : 1.6 : 2.4) * dt, 0, LIFT_MAX);
+  if (lift.off && !lift.h) {
+    lift.off = false;
+    if (mode === 'lift') return walkStart();
+  }
+  const raised = lift.h > 0.5, top = raised ? 0.9 : fast ? 5 : 3.2;
+  if (accel) lift.speed += accel * 6 * dt;
+  else lift.speed *= Math.exp(-5 * dt);
+  lift.speed = clamp(lift.speed, -top * 0.6, top);
+  if (Math.abs(lift.speed) < 0.03 && !accel) lift.speed = 0;
+  lift.steer += (turn - lift.steer) * Math.min(1, dt * 10);
+  lift.yaw += turn * (raised ? 0.45 : 1) * (lift.speed >= -0.1 ? 1 : -1) * dt;
+  roll(lift, dt, 1.2, DECK + lift.h + 1.2);
+  // It beeps while its platform moves, and while it moves with the platform up.
+  if ((lift.h !== was || raised && Math.abs(lift.speed) > 0.1) && now - lift.beepT > 520) { lift.beepT = now; soundBeep(lift.x, lift.z); }
+  if (accel || turn || lift.speed || lift.h !== was) need = true;
+}
+// Its boxes but the arms under the platform, from where it stands, with +x to its front.
+function liftParts(L, now) {
+  const b = (x, y, z, sx, sy, sz, color, kind) => box(L, x, y, z, sx, sy, sz, color, -1, kind || 0);
+  const deck = DECK + lift.h, on = mode === 'lift';
+  for (const x of [-0.82, 0.82]) for (const z of [-0.5, 0.5]) b(x, 0, z, 0.4, 0.4, 0.2, C.wire);
+  b(0, 0.16, 0, 2.4, 0.52, 0.86, PAINT);
+  b(-1.08, 0.2, 0, 0.26, 0.56, 0.7, C.wire);
+  // The lamp on it blinks while somebody is on it.
+  b(1.06, 0.68, 0.3, 0.14, 0.14, 0.14, PAINT, on ? 2 : 0);
+  // The platform: a floor, a board around it for the feet, and a rail at the knee and at the hip.
+  b(0.1, deck - 0.08, 0, 2.5, 0.08, 1.1, C.wire);
+  for (const [y, t, color] of [[deck, 0.12, C.post], [deck + 0.55, 0.04, C.post], [deck + 1.04, 0.07, PAINT]]) {
+    for (const z of [-0.53, 0.53]) b(0.1, y, z, 2.5, t, 0.04 + t * 0.2, color);
+    for (const x of [-1.13, 1.33]) b(x, y, 0, 0.04 + t * 0.2, t, 1.1, color);
+  }
+  for (const x of [-1.13, 0.1, 1.33]) for (const z of [-0.53, 0.53]) b(x, deck, z, 0.05, 1.04, 0.05, C.post);
+  b(1.22, deck + 0.74, 0.36, 0.16, 0.24, 0.24, C.wire);
+  // The supervisor on it, who is only seen from behind.
+  if (on && lift.view !== 'cab') figure(L, 0.55, deck);
+}
+// The arms: `tiers` crosses one on the other, from the chassis to the platform. Those that lean one
+// way are one set of boxes, turned as one, and `lean` is 1 or -1 for which.
+function liftArms(L, lean) {
+  const tiers = 5, long = 2.1, y0 = 0.7, rise = (DECK - 0.1 - y0 + lift.h) / tiers, a = Math.asin(Math.min(0.98, rise / long)) * lean;
+  for (let i = 0; i < tiers; i++) {
+    const y = y0 + (i + 0.5) * rise;
+    for (const z of [-1, 1]) box(L, Math.sin(a) * y, Math.cos(a) * y - 0.035, z * (lean > 0 ? 0.4 : 0.33), long, 0.07, 0.05, C.wire, -1, 0);
+  }
+  return a;
+}
+
 // ---- Helicopter: to see the floor from above, and to get across it fast.
 // It is as much a toy as the forklift. It can be set down on anything that
-// stands on the floor, and one who gets out mid-air is first landed.
-const heli = { home: true, view: 'chase', x: 0, y: 0, z: 0, yaw: 0, vf: 0, vy: 0, rpm: 0, spin: 0, pitch: 0, roll: 0, landing: false };
-const heliMat = () => modelMat(heli.x, heli.y, heli.z, heli.yaw, heli.pitch, heli.roll);
+// stands on the floor, and one who gets out mid-air is first landed. No hall
+// allows one inside. The page keeps it and says so with a sign at its pad
+// and nothing more; the rest it shows. The rotor makes the crates sway and
+// the cat jump, and the helicopter crashes as one would in a hall: into the
+// girders and lamps of the roof, into what stands higher than it flies, and
+// into the floor when it comes down too fast. It then falls, the supervisor
+// climbs out of it, and after a while another one stands on the pad.
+const NO = [0.84, 0.12, 0.13];   // the red of the sign, the one red on this floor that is no failed job
+const HELI_LINES = ['Walk up to it and press Enter to fly it'], WRECK_LINES = ['It was flown in a warehouse'];
+const heli = { home: true, view: 'chase', x: 0, y: 0, z: 0, yaw: 0, vf: 0, vy: 0, rpm: 0, spin: 0, pitch: 0, roll: 0, landing: false,
+  under: true, wreck: 0, down: 0, twirl: 0, side: 1,
+  r: 1.3, grab: 1.6, out: 2.4, top: () => 2.8, button: 'flyb', prompt: ' fly the helicopter', from: 'from the helicopter',
+  title: 'The helicopter', lines: HELI_LINES,
+  pose: () => {
+    const high = Math.min(heli.y, 80);
+    return { seat: matAt(heliMat(), 1.5, 1.62, 0), tilt: heli.pitch * 0.5 - 0.1 - Math.min(0.5, heli.y / 100), y: heli.y, back: 12, up: 4.5 + high * 0.22, ahead: 6 + high * 0.4,
+      aim: heli.y + 1.5 - high * 0.16, side: 0.22, speed: heli.vf };
+  } };
+const heliMat = () => modelMat(heli.x, heli.y, heli.z, heli.yaw + heli.twirl, heli.pitch, heli.roll);
 // How high what stands under the helicopter is.
 function heliGround() {
   const x = heli.x, z = heli.z, r = 1.2;
@@ -3329,11 +3632,91 @@ function heliGround() {
     const v = it.now, e = v[3] / 2 + r;
     if (it.kind !== 'gone' && Math.abs(v[0] - x) < e && Math.abs(v[2] - z) < e) h = Math.max(h, v[1] + v[6] + Math.max(v[4], it.cage || 0));
   }
-  if (Math.abs(fork.x - x) < r + 0.8 && Math.abs(fork.z - z) < r + 0.8) h = Math.max(h, 2.2);
+  for (const v of Object.values(VEH)) if (v !== heli && !(v.y > 1) && Math.abs(v.x - x) < r + v.r - 0.1 && Math.abs(v.z - z) < r + v.r - 0.1) h = Math.max(h, v.top());
   return h;
 }
+// Whether it is in something of the hall: its girders, lamps and columns, what hangs from them, as the board and the
+// banners do, the runways of the cranes, or the bridge of the gantry. Its rotor reaches 4.3 m to every side, 2.4 to 3 m
+// over its skids, and its body 1.4 m. The steel is the boxes that are drawn, so what is seen is what is hit.
+function heliInHall() {
+  if (!plan) return false;
+  const x = heli.x, y = heli.y, z = heli.z, B = plan.steel;
+  if (y > ROOF + 1 || x < plan.x0 - 5 || x > plan.x0 + plan.wide + 5 || z < plan.z0 - 5 || z > plan.z0 + plan.deep + 5) return false;
+  const hit = (bx, lo, bz, sx, sy, sz) => {
+    const hi = lo + sy;
+    if (y + 3 <= lo || y >= hi) return false;
+    const dx = Math.max(0, Math.abs(x - bx) - sx / 2), dz = Math.max(0, Math.abs(z - bz) - sz / 2), d2 = dx * dx + dz * dz;
+    return y + 2.4 < hi && d2 < 18.5 || y + 2.4 > lo && d2 < 2;
+  };
+  // Not the letters on a board: the board they are on is behind them.
+  for (let i = 0; i < B.length; i += 11) if ((B[i + 10] === 0 || B[i + 10] === 6) && hit(B[i], B[i + 1], B[i + 2], B[i + 3], B[i + 4], B[i + 5])) return true;
+  return hit(gantry.x, GANTRY_RAIL, (plan.gz0 + plan.gz1) / 2, 1.2, 0.62, plan.gz1 - plan.gz0) || hit(gantry.x, gantry.y, gantry.z, 1.5, GANTRY_RAIL - gantry.y, 2.3);
+}
+// What comes off it, `n` pieces in its own colors.
+function heliDebris(now, n) {
+  if (still.matches) return;
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * 6.283, v = 3 + Math.random() * 7;
+    sparks.push({ x: heli.x, y: heli.y + 1.5, z: heli.z, vx: Math.cos(a) * v, vy: 2 + Math.random() * 7, vz: Math.sin(a) * v,
+      s: 0.16 + Math.random() * 0.2, life: 1.2 + Math.random(), t0: now, col: [PAINT, C.wire, C.post][i % 3], g: 14, kind: 0 });
+  }
+}
+function heliCrash(now) {
+  Object.assign(heli, { wreck: now, down: 0, landing: false, side: heli.roll < 0 || !heli.roll && Math.random() < 0.5 ? -1 : 1, lines: WRECK_LINES, vf: heli.vf * 0.35, vy: Math.min(heli.vy, 0) - 1 });
+  heliDebris(now, 22);
+  soundStrike(heli.x, heli.z);
+  need = true;
+}
+// Another one, on the pad.
+function heliReset() {
+  Object.assign(heli, park.heli, { home: true, y: 0, vf: 0, vy: 0, rpm: 0, pitch: 0, roll: 0, twirl: 0, landing: false, under: true, wreck: 0, down: 0, lines: HELI_LINES });
+  need = true;
+}
+// A helicopter that crashed: without its rotor it turns around itself and falls on what is under it, where it lies on its
+// side. The supervisor climbs out, and it is cleared away a while later.
+function wreckStep(dt, now) {
+  const ease1 = rate => 1 - Math.exp(-rate * dt);
+  heli.rpm = Math.max(0, heli.rpm - dt * 1.6);
+  if (!still.matches) heli.spin += heli.rpm * 24 * dt;
+  if (!heli.down) {
+    const ground = heliGround();
+    heli.vy -= 15 * dt;
+    heli.vf *= Math.exp(-0.8 * dt);
+    heli.x += Math.cos(heli.yaw) * heli.vf * dt;
+    heli.z += Math.sin(heli.yaw) * heli.vf * dt;
+    heli.y += heli.vy * dt;
+    if (!still.matches) heli.twirl += heli.side * 3.2 * dt;
+    heli.pitch += (-0.3 - heli.pitch) * ease1(2);
+    heli.roll += (heli.side * 0.3 - heli.roll) * ease1(2);
+    if (heli.y <= ground + 0.4) {
+      Object.assign(heli, { y: ground + 0.4, down: now, vf: 0, vy: 0 });
+      heliDebris(now, 34);
+      soundCrash(heli.x, heli.z);
+      // What stands on the floor around it sways, and the cat is off.
+      if (!still.matches) for (const it of items.values()) {
+        const v = it.now, dx = v[0] - heli.x, dz = v[2] - heli.z, d = Math.hypot(dx, dz) || 1;
+        if (v[1] > 0.3 || v[6] > 0.4 || d > 10) continue;
+        it.wob = { dx: dx / d * 0.2, dz: dz / d * 0.2, t0: now };
+        wobActive = true;
+      }
+      if (catStartle(heli.x, heli.z)) soundMeow(cat.x, cat.z);
+    }
+  } else {
+    heli.pitch += (0.12 - heli.pitch) * ease1(9);
+    heli.roll += (heli.side * 0.5 - heli.roll) * ease1(9);
+    if (mode === 'heli' && now - heli.down > 900) walkStart();
+    else if (mode !== 'heli' && now - heli.down > 12000) return heliReset();
+    // It lies still from here, and only the lamps of the pad go on blinking.
+    if (now - heli.down > 2000 && !heli.rpm) return;
+  }
+  need = true;
+}
 function heliStep(dt, fast, now, has) {
+  if (heli.wreck) return wreckStep(dt, now);
   if (mode !== 'heli' && !heli.rpm && !heli.landing) return;
+  // Where it was a step ago: what is under it is only known for where it was when the step began.
+  const was = heli.was || [heli.x, heli.z];
+  heli.was = [heli.x, heli.z];
   const flown = mode === 'heli' && !heli.landing, ground = heli.y < 30 ? heliGround() : 0, air = heli.y > ground + 0.02;
   const f = flown ? has('w', 'ArrowUp') - has('s', 'ArrowDown') : 0, turn = flown ? has('d', 'ArrowRight') - has('a', 'ArrowLeft') : 0;
   // Left alone in the air, it comes down by itself.
@@ -3348,6 +3731,18 @@ function heliStep(dt, fast, now, has) {
   heli.x = clamp(heli.x + Math.cos(heli.yaw) * heli.vf * dt, scene.xStaged - 400, scene.xDone + 400);
   heli.z = clamp(heli.z + Math.sin(heli.yaw) * heli.vf * dt, -scene.half - 400, scene.half + 400);
   heli.y = Math.min(500, heli.y + heli.vy * dt);
+  // Under the roof it is in the hall, with all that is in the way there. Once over it, it is not, until it is back under it.
+  if (heli.y > ROOF + 1) heli.under = false;
+  else if (!heli.under && heli.y + 3 < ROOF - 0.2 && !heliInHall()) heli.under = true;
+  // It crashes into the hall, into what is higher than it flies if it is fast, and into the floor if it comes down too fast.
+  // Slowly it is set down on anything, as before.
+  const wall = heli.y <= ground && ground - heli.y > 1.2 && Math.abs(heli.vf) > 8, steel = !wall && heli.under && heliInHall();
+  if (air && (wall || steel || heli.y <= ground && heli.vy < -12)) {
+    // Off what it flew into, it falls where it came from, and not through it.
+    if (wall) Object.assign(heli, { x: was[0], z: was[1] });
+    if (wall || steel) heli.vf *= -1;
+    return heliCrash(now);
+  }
   if (heli.y <= ground) {
     // Down, or over something that is higher than it flies.
     heli.y = Math.min(ground, heli.y + Math.max(0.02, (ground - heli.y) * ease1(10)));
@@ -3364,6 +3759,18 @@ function heliStep(dt, fast, now, has) {
     const a = Math.random() * 6.283, r = 2.5 + Math.random() * 3;
     sparks.push({ x: heli.x + Math.cos(a) * r, y: 0.06, z: heli.z + Math.sin(a) * r, vx: Math.cos(a) * 5, vy: 0.6 + Math.random(), vz: Math.sin(a) * 5,
       s: 0.2, life: 0.7, t0: now, col: C.post, g: 1.2, kind: 0 });
+  }
+  // And why no hall allows it: the crates on the floor under it sway in its wind, away from it, and the cat jumps.
+  if (heli.rpm > 0.8 && heli.y < 12 && !still.matches) {
+    const reach = 7.5, force = 0.16 * (1 - heli.y / 12);
+    for (const it of items.values()) {
+      const v = it.now, dx = v[0] - heli.x, dz = v[2] - heli.z, d2 = dx * dx + dz * dz;
+      if (it.wob || v[1] > 0.3 || v[6] > 0.4 || d2 > reach * reach || Math.random() > dt * 4) continue;
+      const d = Math.sqrt(d2) || 1;
+      it.wob = { dx: dx / d * force, dz: dz / d * force, t0: now };
+      wobActive = true;
+    }
+    if (now - (heli.catT || 0) > 1500 && catStartle(heli.x, heli.z)) { heli.catT = now; soundMeow(cat.x, cat.z); }
   }
   if (snd.on && snd.ac && heli.rpm > 0.05 && Math.floor(heli.spin / Math.PI) !== heli.beat) {
     heli.beat = Math.floor(heli.spin / Math.PI);
@@ -3395,6 +3802,122 @@ function heliParts(L, now) {
   if (on) b(-4.45, 2.7, 0, 0.14, 0.14, 0.14, [1, 1, 1], 2);
   if (mode === 'heli') b(1.8, 0.42, 0, 0.2, 0.14, 0.3, [1, 0.96, 0.84], 6);
 }
+const SIGN = 2.75;   // how high the middle of the sign at the pad is: it is seen whole under the boards of the pull requests
+// The sign at the pad, from the foot of its post, with +x to where it is read from: a helicopter on
+// a white board, in a red ring with a bar through it. It has no words, as nothing on this floor has.
+function signParts(L) {
+  const b = (y, z, sy, sz) => box(L, 0, SIGN + y, z, 0.1, sy, sz, [0.1, 0.11, 0.13], -1, 0);
+  box(L, 0, 0, 0, 0.12, SIGN - 1, 0.12, C.post, -1, 0);
+  box(L, 0, 0, 0, 0.5, 0.08, 0.5, C.wire, -1, 0);
+  box(L, 0, SIGN - 1, 0, 0.04, 2, 2, [0.95, 0.95, 0.93], -1, 0);
+  // Its cabin, its tail with the fin, the mast and the rotor on it, and the skids.
+  b(-0.22, -0.16, 0.42, 0.62);
+  b(-0.02, 0.32, 0.12, 0.46);
+  b(-0.02, 0.56, 0.32, 0.09);
+  b(0.2, -0.16, 0.1, 0.07);
+  b(0.3, -0.12, 0.06, 1.16);
+  b(-0.39, -0.14, 0.06, 0.74);
+  for (const z of [-0.38, 0.06]) b(-0.33, z, 0.11, 0.06);
+}
+// A sixteenth of its ring, and the one across from it.
+function ringParts(L) {
+  for (const y of [0.78, -0.96]) box(L, 0, y, 0, 0.16, 0.18, 0.384, NO, -1, 0);
+}
+
+// ---- Overhead gantry: a guardrailed inspection cab suspended from a bridge on
+// steel runway rails under the roof. It crosses the whole hall from above,
+// clear of the cranes and below the lamps, without rotor wash or free flight:
+// the real replacement for the helicopter, within the safety standards.
+const GANTRY_RAIL = 26.2, GANTRY_LO = 18.8, GANTRY_HI = 23.2;
+const gantry = { home: true, view: 'cab', x: 0, y: 21.2, z: 0, yaw: 0, vx: 0, vz: 0, vy: 0, chimeT: -9999, back: null,
+  r: 1.2, grab: 1.4, out: 1.6, top: () => 2.4, button: 'gantryb', prompt: ' ride the overhead gantry', from: 'from the overhead gantry',
+  title: 'The overhead gantry', lines: ['Walk up to its lift and press Enter, or press G', 'Across the hall from above, within the safety standards'],
+  dock: () => park && park.gantry,
+  pose: () => ({ seat: [gantry.x, gantry.y + EYE + 0.14, gantry.z], tilt: -0.32, y: gantry.y, back: 9.5, up: 2.6, ahead: 7, aim: gantry.y - 0.8, side: 0, speed: Math.hypot(gantry.vx, gantry.vz) }),
+  horn: gantryChime };
+// The vehicles by the mode one is in when in them, the safest first.
+const VEH = { trike, lift, gantry, fork, heli };
+function gantryChime() {
+  gantry.chimeT = performance.now();
+  soundChime(gantry.x, gantry.z);
+  need = true;
+}
+function gantryStep(dt, fast, now, has) {
+  const ridden = mode === 'gantry';
+  if (!ridden && !gantry.vx && !gantry.vz && !gantry.vy) return;
+  const turn = ridden ? has('ArrowRight') - has('ArrowLeft') : 0;
+  if (turn) gantry.yaw += turn * 1.6 * dt;
+  const f = ridden ? has('w', 'ArrowUp') - has('s', 'ArrowDown') : 0;
+  const s = ridden ? has('d') - has('a') : 0;
+  const up = ridden ? has('e', ' ') - has('q') : 0;
+  const top = fast ? 38 : 18, a = gantry.yaw + look.yaw, c = Math.cos(a), sn = Math.sin(a);
+  const len = Math.hypot(f, s) || 1;
+  const tvx = f || s ? (c * f - sn * s) / len * top : 0;
+  const tvz = f || s ? (sn * f + c * s) / len * top : 0;
+  const tvy = up * (fast ? 6 : 3.2);
+  const k = 1 - Math.exp(-5.5 * dt);
+  gantry.vx += (tvx - gantry.vx) * k;
+  gantry.vz += (tvz - gantry.vz) * k;
+  gantry.vy += (tvy - gantry.vy) * k;
+  if (!f && !s && Math.hypot(gantry.vx, gantry.vz) < 0.04) gantry.vx = gantry.vz = 0;
+  if (!up && Math.abs(gantry.vy) < 0.04) gantry.vy = 0;
+  if (plan) {
+    gantry.x = clamp(gantry.x + gantry.vx * dt, plan.gx0 + 2.5, plan.gx1 - 2.5);
+    gantry.z = clamp(gantry.z + gantry.vz * dt, plan.gz0 + 2.5, plan.gz1 - 2.5);
+  }
+  gantry.y = clamp(gantry.y + gantry.vy * dt, GANTRY_LO, GANTRY_HI);
+  if (turn || f || s || up || gantry.vx || gantry.vz || gantry.vy || now - gantry.chimeT < 350) need = true;
+}
+// The moving double-girder bridge spanning north-south across the hall on the runway rails.
+function gantryBridgeParts(L) {
+  if (!plan) return;
+  const span = plan.gz1 - plan.gz0, zMid = (plan.gz0 + plan.gz1) / 2;
+  for (const dx of [-0.45, 0.45]) box(L, dx, GANTRY_RAIL, zMid, 0.22, 0.62, span + 0.5, PAINT, -1, 0);
+  for (const z of [plan.gz0, plan.gz1]) box(L, 0, GANTRY_RAIL - 0.08, z, 1.6, 0.52, 0.54, C.wire, -1, 0);
+}
+// The rolling trolley, four vertical hoist cables and guardrailed inspection cab, relative to (gantry.x, 0, gantry.z).
+function gantryCabParts(L, now) {
+  const b = (x, y, z, sx, sy, sz, color, kind) => box(L, x, y, z, sx, sy, sz, color, -1, kind || 0);
+  const y = gantry.y, on = mode === 'gantry', moving = Math.hypot(gantry.vx, gantry.vz, gantry.vy) > 0.2;
+  // Trolley carriage + winch housing + beacon.
+  b(0, GANTRY_RAIL - 0.55, 0, 1.5, 0.5, 2.3, C.wire);
+  b(0, GANTRY_RAIL - 0.12, 0, 0.78, 0.34, 1.2, PAINT);
+  b(0, GANTRY_RAIL + 0.24, 0.45, 0.18, 0.16, 0.18, PAINT, on && moving ? 2 : 6);
+  // Four hoist cables from the trolley down to the spreader frame of the cab.
+  const cTop = GANTRY_RAIL - 0.55, cBot = y + 2.32, cLen = Math.max(0.2, cTop - cBot);
+  for (const sx of [-0.98, 0.98]) for (const sz of [-0.98, 0.98]) b(sx, cBot, sz, 0.05, cLen, 0.05, C.wire);
+  // Cab floor, safety skirt, kickboard, knee rail, hip rail, corner posts and spreader frame.
+  b(0, y, 0, 2.2, 0.14, 2.2, C.wire);
+  b(0, y + 0.02, 0, 2.26, 0.1, 2.26, PAINT);
+  for (const [ry, t, color] of [[y + 0.14, 0.12, C.post], [y + 0.65, 0.05, C.post], [y + 1.14, 0.07, PAINT], [y + 2.32, 0.08, PAINT]]) {
+    for (const s of [-1.06, 1.06]) {
+      b(0, ry, s, 2.2, t, 0.06, color);
+      b(s, ry, 0, 0.06, t, 2.2, color);
+    }
+  }
+  for (const sx of [-1.06, 1.06]) for (const sz of [-1.06, 1.06]) b(sx, y + 0.14, sz, 0.07, 2.18, 0.07, C.post);
+  // Control console + chime indicator + downward work lamp.
+  b(0.78, y + 0.78, 0, 0.22, 0.28, 0.62, C.wire);
+  const rung = now - gantry.chimeT < 280;
+  b(0.78, y + 1.07, 0.2, 0.1, 0.08, 0.1, rung ? [1.2, 1.2, 1.1] : PAINT, rung ? 6 : 0);
+  b(0, y - 0.08, 0, 0.36, 0.08, 0.36, on ? [1.0, 0.96, 0.84] : C.post, on ? 6 : 0);
+  if (on && gantry.view !== 'cab') figure(L, -0.1, y + 0.14);
+}
+// The boarding lift mast on the concourse rising up to the gantry rail.
+function gantryLiftParts(L) {
+  const b = (x, y, z, sx, sy, sz, color, kind) => box(L, x, y, z, sx, sy, sz, color, -1, kind || 0);
+  b(0, 0, 0, 1.44, 0.12, 1.44, C.wire);
+  for (const sx of [-0.56, 0.56]) for (const sz of [-0.56, 0.56]) b(sx, 0.12, sz, 0.08, GANTRY_RAIL - 0.12, 0.08, C.post);
+  // Ground boarding guardrail (open to the west/north walkway) and cage rings up the mast.
+  b(0.56, 1.08, 0, 0.06, 0.07, 1.2, PAINT);
+  b(0, 1.08, 0.56, 1.2, 0.07, 0.06, PAINT);
+  for (let y = 2.4; y < GANTRY_RAIL - 0.5; y += 2.4) {
+    for (const s of [-0.58, 0.58]) {
+      b(0, y, s, 1.22, 0.06, 0.06, PAINT);
+      b(s, y, 0, 0.06, 0.06, 1.22, PAINT);
+    }
+  }
+}
 // The vehicles and whoever stands by: each is drawn from where it is, turned as it is.
 function vehiclesDraw(u, now) {
   if (!park) return;
@@ -3407,10 +3930,33 @@ function vehiclesDraw(u, now) {
     gl.uniformMatrix4fv(u.model, false, m);
     p.b.draw();
   };
-  if (cam.y < ROOF - 1) hall.draw();
+  if (roofed()) hall.draw();
   let L = [];
   forkParts(L, now);
   part('fork', L, forkMat());
+  // The tricycle: its frame, what turns with the handlebar, and its three wheels.
+  const tm = trikeMat(), front = mulMat(tm, modelMat(0.62, 0, 0, trike.steer * 0.55, 0, 0)), wheel = [];
+  L = [];
+  trikeParts(L, now);
+  part('trike', L, tm);
+  L = [];
+  trikeFront(L, now);
+  part('trikeFront', L, front);
+  wheelParts(wheel, 0.3);
+  for (let i = 0; i < 4; i++) {
+    const turn = trike.spin + i * Math.PI / 8;
+    part('wheel', wheel, mulMat(front, modelMat(0.1, 0.3, 0, 0, turn, 0)));
+    for (const z of [-0.45, 0.45]) part('wheel', wheel, mulMat(tm, modelMat(-0.55, 0.3, z, 0, turn, 0)));
+  }
+  // The lift, and its arms in the two ways they lean.
+  const lm = liftMat();
+  L = [];
+  liftParts(L, now);
+  part('lift', L, lm);
+  for (const lean of [1, -1]) {
+    L = [];
+    part('liftArms' + lean, L, mulMat(lm, modelMat(0, 0, 0, 0, liftArms(L, lean), 0)));
+  }
   const hm = heliMat();
   L = [];
   heliParts(L, now);
@@ -3422,14 +3968,37 @@ function vehiclesDraw(u, now) {
   L = [];
   box(L, 0, -0.65, 0, 0.14, 1.3, 0.04, C.wire, -1, 0); box(L, 0, -0.07, 0, 1.3, 0.14, 0.04, C.wire, -1, 0);
   part('tail', L, mulMat(hm, modelMat(-4.45, 2.1, 0.12, 0, heli.spin * 2.7, 0)));
-  // The supervisor, seen by the camera that left them: boots, a vest and a hard hat.
+  // The sign at its pad, which faces west as the boards do: the ring is one piece turned eight times, and the bar goes through it.
+  const sm = modelMat(park.sign.x, 0, park.sign.z, Math.PI, 0, 0), ring = [];
+  L = [];
+  signParts(L);
+  part('sign', L, sm);
+  ringParts(ring);
+  for (let i = 0; i < 8; i++) part('ring', ring, mulMat(sm, modelMat(0, SIGN, 0, 0, 0, i * Math.PI / 8)));
+  L = [];
+  box(L, 0, -0.07, 0, 0.22, 0.14, 1.6, NO, -1, 0);
+  part('bar', L, mulMat(sm, modelMat(0, SIGN, 0, 0, 0, -Math.PI / 4)));
+  // The closed-pad yellow X over the H: reads from above too, where the standing sign does not.
+  const xPaint = PAINT.map(c => c * (night || darkQuery.matches ? 0.62 : 0.95));
+  L = [];
+  box(L, 0, 0.02, 0, 9.2, 0.012, 0.44, xPaint, -1, 0);
+  for (const a of [Math.PI / 4, -Math.PI / 4]) part('padX', L, modelMat(park.heli.x, 0, park.heli.z, a, 0, 0));
+  // The overhead gantry: moving bridge, suspended inspection cab and concourse boarding lift (under the roof).
+  if (roofed()) {
+    L = [];
+    gantryBridgeParts(L);
+    part('gantryBridge', L, modelMat(gantry.x, 0, 0, 0, 0, 0));
+    L = [];
+    gantryCabParts(L, now);
+    part('gantry', L, modelMat(gantry.x, 0, gantry.z, 0, 0, 0));
+    L = [];
+    gantryLiftParts(L);
+    part('gantryLift', L, modelMat(park.gantry.x, 0, park.gantry.z, 0, 0, 0));
+  }
+  // The supervisor, seen by the camera that left them.
   if (mode === 'cam' && me.born) {
     L = [];
-    for (const z of [-0.1, 0.1]) box(L, 0, 0, z, 0.16, 0.86, 0.15, C.wire, -1, 0);
-    box(L, 0, 0.86, 0, 0.24, 0.6, 0.42, PAINT, -1, 0);
-    for (const z of [-0.27, 0.27]) box(L, 0, 0.9, z, 0.12, 0.54, 0.1, PAINT, -1, 0);
-    box(L, 0, 1.48, 0, 0.2, 0.22, 0.2, [0.78, 0.64, 0.52], -1, 0);
-    box(L, 0.02, 1.68, 0, 0.3, 0.1, 0.28, [0.95, 0.95, 0.92], -1, 0);
+    figure(L, 0, 0);
     part('me', L, modelMat(me.x, me.h, me.z, me.yaw, 0, 0));
   }
   gl.uniformMatrix4fv(u.model, false, IDENT);
@@ -3510,7 +4079,7 @@ function postcardCanvas() {
   const focus = picked ? describe(picked).title
     : find.open && find.q.trim() ? 'search "' + find.q.trim() + '" (' + find.list.length + ')'
     : selected !== null && scene.P.find(p => p.id === selected) ? scene.P.find(p => p.id === selected).name
-    : mode === 'cam' ? location.hash.slice(1) || 'overview' : { walk: 'on foot', fork: 'from the forklift', heli: 'from the helicopter' }[mode];
+    : mode === 'cam' ? location.hash.slice(1) || 'overview' : mode === 'walk' ? 'on foot' : riding().from;
   g.textAlign = 'left';
   g.fillText('CI floor: ' + data.repo + ' · ' + focus, pad, h - bar / 2);
   const t = scene.total, stamp = t.newest ? clock(t.newest) : clock(Date.now() / 1000);
@@ -3781,8 +4350,7 @@ function start() {
   });
   addEventListener('resize', () => { need = true; });
   darkQuery.addEventListener('change', () => { theme(); if (data) build(true); });
-  $('drive').onclick = toggleDrive;
-  $('flyb').onclick = toggleFly;
+  for (const name in VEH) $(VEH[name].button).onclick = () => toggleRide(name);
   $('map').onclick = planClick;
   $('more').onclick = () => panels();
   // A key after a click on one of these is for the floor, not for the button again.
