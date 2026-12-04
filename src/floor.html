@@ -26,9 +26,20 @@ a, a:visited { color: var(--link); }
 .dim { color: var(--dim); }
 #top { top: 10px; left: 10px; width: 25em; max-width: calc(100vw - 20px); max-height: calc(100vh - 70px); overflow: auto; }
 #top h1 { font-size: 15px; margin: 0 0 2px; }
-#views { margin: 6px 0 4px; display: flex; flex-wrap: wrap; gap: 4px; }
-#views a, #views button { padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; text-decoration: none; color: var(--fg); background: none; font: inherit; cursor: pointer; }
-#views a:hover, #views a.on, #views button:hover, #views button.on { background: var(--hover); border-color: var(--dim); }
+#modes, #views { margin: 6px 0 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+#modes a, #modes button, #views a, #views button { padding: 2px 8px; border: 1px solid var(--line); border-radius: 4px; text-decoration: none; color: var(--fg); background: none; font: inherit; cursor: pointer; }
+#modes a:hover, #modes a.on, #modes button:hover, #modes button.on, #views a:hover, #views a.on, #views button:hover, #views button.on { background: var(--hover); border-color: var(--dim); }
+/* While one walks, drives or flies the panels are out of the way: a title, the numbers and how to get around. */
+body.slim #top { width: auto; max-width: min(34em, calc(100vw - 20px)); }
+body.slim #top > :not(h1):not(#sum):not(#modes), body.slim #side > details, body.slim #side.empty { display: none; }
+body.slim #modes { margin-bottom: 0; }
+body.slim #sel { margin-top: 0; padding-top: 0; border-top: 0; }
+#prompt { bottom: 64px; left: 50%; transform: translateX(-50%); pointer-events: none; font-size: 15px; padding: 8px 14px; }
+#prompt kbd { font: inherit; font-weight: 600; border: 1px solid var(--dim); border-radius: 4px; padding: 0 6px; }
+body.tv #prompt, body.tv #map, body.tv #aim { display: none; }
+#aim { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--fg); outline: 1px solid var(--bg); opacity: 0.6; pointer-events: none; }
+#map { inset: auto 10px 10px auto; width: 300px; height: auto; padding: 0; cursor: pointer; }
+@media (max-width: 60em) { #map { display: none; } }
 summary { cursor: pointer; color: var(--dim); }
 #chips { display: flex; flex-wrap: wrap; gap: 2px 10px; margin: 6px 0 4px; color: var(--dim); }
 #chips i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
@@ -52,9 +63,9 @@ summary { cursor: pointer; color: var(--dim); }
 #sel p, #tip p { margin: 2px 0 0; }
 #help { bottom: 10px; left: 10px; max-width: calc(100vw - 20px); }
 #help { cursor: pointer; }
-#keys { bottom: 54px; left: 10px; display: grid; grid-template-columns: repeat(3, auto 1fr); gap: 4px 8px; align-items: baseline; z-index: 2; }
+#keys { bottom: 54px; left: 10px; max-width: calc(100vw - 20px); display: grid; grid-template-columns: repeat(3, auto 1fr); gap: 4px 8px; align-items: baseline; z-index: 2; }
 #keys kbd { font: inherit; font-weight: 600; white-space: nowrap; }
-#keys span { color: var(--dim); margin-right: 10px; white-space: nowrap; }
+#keys span { color: var(--dim); margin-right: 10px; }
 body.tv #keys { display: none; }
 #tip { pointer-events: none; max-width: 30em; z-index: 2; }
 #caption { bottom: 64px; left: 50%; transform: translateX(-50%); max-width: min(46em, calc(100vw - 20px)); text-align: center;
@@ -86,14 +97,17 @@ body.tv #replay { display: none; }
   <div><a href="/">All pipelines</a> · <a href="/waiting.html">Jobs waiting for a runner</a></div>
   <div id="sum" class="dim">Loading…</div>
   <div id="news" class="dim"></div>
+  <nav id="modes" aria-label="Ways to get around">
+    <a href="#walk" title="Walk the floor as its supervisor (Enter)">Walk</a><button id="drive" type="button" title="Drive the forklift (F, or Enter next to it)">Drive</button><button id="flyb" type="button" title="Fly the helicopter (Enter next to it)">Fly</button><a href="#overview" title="The whole floor from above">Overview</a><a href="#tour" title="The camera visits what matters most on the floor (T)">Tour</a><button id="more" type="button" title="Show or hide the panels (I)" aria-label="Show or hide the panels" aria-expanded="true">☰</button>
+  </nav>
   <nav id="views" aria-label="Viewpoints">
-    <a href="#overview">Overview</a><a href="#staged">Staged</a><a href="#waiting">Waiting</a><a href="#running">Running</a><a href="#finished">Finished</a><a href="#board">Board</a><a href="#tour" title="The camera visits what matters most on the floor (T)">Tour</a><button id="drive" type="button" title="Drive a forklift across the floor (F)">Drive</button><button id="again" type="button" title="Step back through the readings this page has seen (, and .)">Replay</button><button id="night" type="button" title="Toggle Night Shift lighting (N)">Night</button><button id="sound" type="button" title="Toggle procedural warehouse sound (M)">Sound</button>
+    <a href="#staged">Staged</a><a href="#waiting">Waiting</a><a href="#running">Running</a><a href="#finished">Finished</a><a href="#board">Board</a><button id="again" type="button" title="Step back through the readings this page has seen (, and .)">Replay</button><button id="night" type="button" title="Toggle Night Shift lighting (N)">Night</button><button id="sound" type="button" title="Toggle procedural warehouse sound (M)">Sound</button>
   </nav>
   <div id="chips" aria-hidden="true"><span><i style="background: var(--c-staged)"></i>staged</span><span><i style="background: var(--c-waiting)"></i>waiting</span><span><i style="background: var(--c-running)"></i>running</span><span><i style="background: var(--c-slow)"></i>slow</span><span><i style="background: var(--c-failed)"></i>failed</span><span><i style="background: var(--c-finished)"></i>finished</span></div>
   <details id="legend">
     <summary>How to read it</summary>
     <ul>
-      <li>Jobs move from left to right. A box is a job, and its volume is how long the job usually runs.</li>
+      <li>Jobs move east, away from where you start. A box is a job, and its volume is how long the job usually runs.</li>
       <li><i style="background: var(--c-staged)"></i>Staged: cannot start yet, as jobs it depends on have not finished. Small cubes, as only their number is known.</li>
       <li><i style="background: var(--c-waiting)"></i>Waiting for a runner, in front of the runners with the tags it needs. It stands on a post that is 1 m high for every 10 minutes it has waited.</li>
       <li><i style="background: var(--c-running)"></i>Running. The frame is how long the job usually runs and the fill how long it has run so far.</li>
@@ -113,15 +127,19 @@ body.tv #replay { display: none; }
 </div>
 <div id="help" class="panel dim" title="All keys (?)">Drag to look · W A S D to move · scroll to zoom · click a box · ? for all keys</div>
 <div id="keys" class="panel" hidden>
-  <kbd>W A S D</kbd><span>move</span><kbd>Q E</kbd><span>down and up</span><kbd>Shift</kbd><span>faster</span>
-  <kbd>T</kbd><span>tour of what matters</span><kbd>R</kbd><span>ride the selected job</span><kbd>F</kbd><span>drive a forklift</span>
-  <kbd>/</kbd><span>find jobs</span><kbd>, .</kbd><span>replay earlier readings</span><kbd>P</kbd><span>save a picture</span>
+  <kbd>W A S D</kbd><span>walk, drive or fly</span><kbd>Shift</kbd><span>faster</span><kbd>Enter</kbd><span>into the vehicle next to you, or out of it</span>
+  <kbd>Q E</kbd><span>down and up, or the forks</span><kbd>V</kbd><span>from the seat or from behind</span><kbd>H</kbd><span>horn</span>
+  <kbd>T</kbd><span>tour of what matters</span><kbd>R</kbd><span>ride the selected job</span><kbd>/</kbd><span>find jobs</span>
+  <kbd>, .</kbd><span>replay earlier readings</span><kbd>P</kbd><span>save a picture</span><kbd>I</kbd><span>the panels</span>
   <kbd>N</kbd><span>night</span><kbd>M</kbd><span>sound</span><kbd>Esc</kbd><span>clear</span>
 </div>
+<div id="prompt" class="panel" hidden><kbd>Enter</kbd><span></span></div>
+<canvas id="map" class="panel" hidden aria-label="A plan of the floor with where you are on it. A click on it goes there on foot."></canvas>
 <div id="find" class="panel" hidden><input id="findIn" type="search" placeholder="Find package, stack, tags, slow…" aria-label="Find jobs on the floor"><span id="findN" class="dim"></span></div>
 <div id="replay" class="panel" hidden><button id="play" type="button" title="Play the readings from here to now">▶</button><canvas id="strip" aria-label="Jobs running and waiting in each reading this page has seen"></canvas><span id="when" class="dim"></span><button id="live" type="button" title="Back to the newest reading">Live</button></div>
 <div id="caption" class="panel" hidden><b></b><p></p><p class="dim"></p></div>
 <div id="tip" class="panel" hidden></div>
+<div id="aim" hidden></div>
 <div id="msg" class="panel" hidden></div>
 <noscript><div class="panel" style="top: 40%; left: 10px">This view needs JavaScript. The same data is on <a href="/">the overview</a> and on <a href="/waiting.html">the page of waiting jobs</a>.</div></noscript>
 <script>
@@ -190,17 +208,24 @@ layout(location=2) in vec3 i_pos;
 layout(location=3) in vec3 i_size;
 layout(location=4) in vec3 i_color;
 layout(location=5) in vec2 i_meta;
-uniform mat4 u_vp;
+uniform mat4 u_vp, u_model;
 out vec3 v_local, v_size, v_normal, v_color, v_world;
 out vec2 v_meta;
 void main() {
-  vec3 w = i_pos + (a_local - vec3(.5, 0., .5)) * i_size;
+  // u_model is the identity but for a vehicle, which is drawn from where it stands and turned as it is.
+  vec3 w = (u_model * vec4(i_pos + (a_local - vec3(.5, 0., .5)) * i_size, 1.)).xyz;
   v_local = a_local; v_size = i_size; v_normal = a_normal; v_color = i_color; v_world = w; v_meta = i_meta;
   gl_Position = u_vp * vec4(w, 1.);
+  // Pure linear clip-space depth bias (works across near-plane clipping even when w < 0)
+  // so pads, lanes, and floor stencils never Z-fight in high-altitude heli cab view (NEAR = 0.12).
+  if (i_meta.y > .5 && i_meta.y < 1.5) gl_Position.z += .00006 * gl_Position.w;
+  else if (i_meta.y > 7.5) gl_Position.z -= .00003 * gl_Position.w;
 }`;
 // i_meta.x is the pipeline of the box (-1 for none), i_meta.y what it is:
 // 0 a box, 1 the floor, 2 a blinking beacon/lamp, 3 a flap of the board,
-// 4 a contact shadow pad, 5 a 3D sign glyph, 6 a steady lamp or highlight.
+// 4 a contact shadow pad, 5 a Z-facing 3D sign glyph, 6 a steady lamp/highlight,
+// 7 an X-facing 3D sign glyph, 8 a floor-painted tarmac stencil (+Y).
+// For glyph kinds (3, 5, 7, 8), i_meta.x holds ASCII code (+ 128 for alternate face/orient).
 const MAX_LIGHTS = 32;
 const FS = `#version 300 es
 precision highp float;
@@ -226,17 +251,37 @@ vec3 poolsLight(vec3 wp, float scale) {
 }
 void main() {
   vec3 c = v_color;
-  // The character of a flap or 3D sign, which has its ASCII code in place of a pipeline.
-  float code = floor(v_meta.x - 31.5);
-  vec2 guv = v_normal.z < -.5 ? vec2(1. - v_local.x, 1. - v_local.y) : vec2(v_local.x, 1. - v_local.y);
-  float glyph = texture(u_atlas, (vec2(mod(code, 16.), floor(code / 16.)) + guv) / vec2(16., 6.)).r;
-  if (u_sel >= 0. && (v_meta.y < 2.5 || v_meta.y > 5.5) && v_meta.x >= 0. && abs(v_meta.x - u_sel) > .5) c = mix(c, u_floor, .8);
+  // The character of a flap, 3D sign, or floor stencil: ASCII code (+ 128 for alternate face/orient).
+  float side = floor(v_meta.x / 128.);
+  float code = floor(mod(v_meta.x, 128.) - 31.5);
+  vec2 guv = v_meta.y > 7.5
+    ? (side > .5 ? vec2(v_local.z, 1. - v_local.x) : vec2(v_local.x, v_local.z))
+    : v_meta.y > 6.5
+    ? (side > .5 ? vec2(1. - v_local.z, 1. - v_local.y) : vec2(v_local.z, 1. - v_local.y))
+    : (v_meta.y > 2.5 && v_meta.y < 3.5)
+    ? vec2(v_local.z, 1. - v_local.y)
+    : (side > .5 ? vec2(1. - v_local.x, 1. - v_local.y) : vec2(v_local.x, 1. - v_local.y));
+  bool isGlyph = (v_meta.y > 2.5 && v_meta.y < 3.5) || (v_meta.y > 4.5 && v_meta.y < 5.5) || (v_meta.y > 6.5 && v_meta.y < 8.5);
+  float glyph = isGlyph ? texture(u_atlas, (vec2(mod(code, 16.), floor(code / 16.)) + clamp(guv, 0.005, 0.995)) / vec2(16., 6.)).r : 0.;
+  if (u_sel >= 0. && !isGlyph && v_meta.x >= 0. && abs(v_meta.x - u_sel) > .5) c = mix(c, u_floor, .8);
   if (u_lines < .5) {
-    if (v_meta.y > 5.5) {
+    if (v_meta.y > 7.5) {
+      if (v_normal.y < .5 || glyph < .14) discard;
+      c = c * mix(1.02, .94, u_night) + poolsLight(v_world, mix(.18, .72, u_night));
+    } else if (v_meta.y > 6.5) {
+      bool face = side > .5 ? v_normal.x > .5 : v_normal.x < -.5;
+      if (!face) discard;
+      float fl = v_normal.x > .5 ? .84 : .74;
+      vec3 card = vec3(.09, .11, .14) * (fl * mix(1., .82, u_night));
+      c = mix(card, c * mix(1., 1.28, u_night), glyph);
+    } else if (v_meta.y > 5.5) {
       c *= mix(1., 1.28, u_night);
     } else if (v_meta.y > 4.5) {
-      vec3 card = mix(vec3(.12, .14, .18), vec3(.06, .08, .12), u_night);
-      c = abs(v_normal.z) > .5 ? mix(card, c * mix(1., 1.28, u_night), glyph) : card * .75;
+      bool face = side > .5 ? v_normal.z < -.5 : v_normal.z > .5;
+      if (!face) discard;
+      float fl = v_normal.z > .5 ? .70 : .60;
+      vec3 card = vec3(.09, .11, .14) * (fl * mix(1., .82, u_night));
+      c = mix(card, c * mix(1., 1.28, u_night), glyph);
     } else if (v_meta.y > 3.5) {
       vec2 q = abs(v_local.xz - .5) * 2.;
       float r = length(max(q - .42, 0.) / .58);
@@ -246,19 +291,34 @@ void main() {
       c = base * (1. - sh) + poolsLight(v_world, mix(.10, .42, u_night));
     } else if (v_meta.y > 2.5) {
       vec3 card = vec3(.075, .085, .1);
-      c = v_normal.z > .5 ? mix(card, c, glyph) * mix(.5, 1., smoothstep(0., .025, abs(v_local.y - .5))) : card * .7;
+      c = v_normal.x < -.5 ? mix(card, c, glyph) * mix(.5, 1., smoothstep(0., .025, abs(v_local.y - .5))) : card * .7;
     } else if (v_meta.y > 1.5) {
       c *= u_blink * mix(1., 1.38, u_night);
     } else if (v_meta.y > .5) {
-      vec2 g = abs(fract(v_world.xz / 5. + .5) - .5) * 5.;
-      float d = min(g.x, g.y), w = max(fwidth(v_world.x), fwidth(v_world.z));
-      c = mix(c, u_grid, (1. - smoothstep(0., max(w, .03) * 1.5, d)) * clamp(1.2 - w / 1.5, 0., 1.));
-      c += poolsLight(v_world, mix(.24, .82, u_night));
+      // Lines every 5 m, and where those would be too close on screen to tell apart, every 25 m.
+      // Each direction by how much of the floor a pixel covers in that direction alone: a line that
+      // runs away from the eye stays as thin as one that crosses the view, and does not smear or
+      // swell and shrink as the eye moves.
+      vec2 w = max(fwidth(v_world.xz), .03);
+      float lines = 0.;
+      for (float cell = 5.; cell < 30.; cell *= 5.) {
+        vec2 g = abs(fract(v_world.xz / cell + .5) - .5) * cell;
+        vec2 a = (1. - smoothstep(vec2(0.), w * 1.5, g)) * clamp((cell * .12 - w) / (cell * .07), 0., 1.);
+        lines = max(lines, max(a.x, a.y));
+      }
+      c = mix(c, u_grid, lines);
+      float dark = clamp(1. - (u_floor.r + u_floor.g + u_floor.b) / 3., 0., 1.);
+      float underRoof = smoothstep(34., 26., u_eye.y);
+      vec2 lg = abs(fract(v_world.xz / 24. + .5) - .5) * 24.;
+      float sheen = exp(-dot(lg, lg) / 80.) * mix(.006, .048, dark) * mix(1., 1.35, u_night) * underRoof;
+      c += vec3(1., .95, .82) * sheen + poolsLight(v_world, mix(.24, .82, u_night));
     } else {
       vec3 n = v_normal;
       float light = n.y > .5 ? 1.04 : n.y < -.5 ? .46 : n.x > .5 ? .84 : n.x < -.5 ? .74 : n.z > .5 ? .70 : .60;
       float ao = v_size.y > .1 ? mix(.78, 1., smoothstep(0., .45, v_world.y)) : 1.;
       float lift = v_size.y > .15 ? mix(.94, 1.03, v_local.y) : 1.;
+      // Surveyor's-rod 1 m (= 10 min) two-tone height bands on waiting posts (kind 0.25).
+      if (v_meta.y > .15 && v_world.y > .01) c *= mix(.80, 1.15, mod(floor(v_world.y), 2.));
       // A dark line along the edges of each face, which fades into an even
       // shade where a face is too small on screen to show it.
       vec3 p = v_local * v_size;
@@ -273,7 +333,10 @@ void main() {
   }
   float far = length(v_world - u_eye) * u_fogk;
   float f = 1. - exp(-far * far);
-  o = vec4(mix(c, u_fog, f), 1.);
+  float darkSky = clamp(1. - (u_fog.r + u_fog.g + u_fog.b) / 3., 0., 1.);
+  float horiz = exp(-abs(v_world.y - u_eye.y) / max(1., length(v_world.xz - u_eye.xz)) * 5.5);
+  vec3 fogCol = u_fog + mix(vec3(.006, .008, .012), vec3(.032, .044, .068), darkSky) * (horiz * mix(1., 1.25, u_night));
+  o = vec4(mix(c, fogCol, f), 1.);
 }`;
 function program() {
   const p = gl.createProgram();
@@ -287,7 +350,7 @@ function program() {
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
   const u = {};
-  for (const name of ['vp', 'eye', 'fog', 'grid', 'floor', 'fogk', 'sel', 'blink', 'lines', 'atlas', 'night', 'lnum', 'lpos', 'lcol']) u[name] = gl.getUniformLocation(p, 'u_' + name);
+  for (const name of ['model', 'vp', 'eye', 'fog', 'grid', 'floor', 'fogk', 'sel', 'blink', 'lines', 'atlas', 'night', 'lnum', 'lpos', 'lcol']) u[name] = gl.getUniformLocation(p, 'u_' + name);
   return { p, u };
 }
 const STRIDE = 11; // floats of an instance: position, size, color, pipeline, kind
@@ -345,7 +408,7 @@ function batch(mesh, mode) {
     },
   };
 }
-let prog, solid, moving, frames, movingFrames;
+let prog, solid, moving, frames, movingFrames, jobBoxes, jobFrames;
 function box(list, x, y, z, sx, sy, sz, color, pipeline, kind) {
   list.push(x, y, z, sx, sy, sz, color[0], color[1], color[2], pipeline, kind);
 }
@@ -360,18 +423,22 @@ const board = { cells: [], lamps: [], x: 0, y: 0, z: 0, busy: false };
 for (let i = 0; i < BOARD.cols * BOARD.rows; i++) board.cells.push({ at: 0, to: 0, wait: 0 });
 function atlas() {
   const cv = document.createElement('canvas'), g = cv.getContext('2d');
-  cv.width = 16 * 64; cv.height = 6 * 96;
+  const cw = 96, ch = 128;
+  cv.width = 16 * cw; cv.height = 6 * ch;
   g.fillStyle = '#000'; g.fillRect(0, 0, cv.width, cv.height);
   g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.font = 'bold 76px ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace';
-  for (let code = 32; code < 128; code++) g.fillText(String.fromCharCode(code), ((code - 32) % 16 + 0.5) * 64, (Math.floor((code - 32) / 16) + 0.54) * 96);
+  g.font = 'bold 104px ui-monospace, "DejaVu Sans Mono", Menlo, Consolas, monospace';
+  for (let code = 32; code < 128; code++) g.fillText(String.fromCharCode(code), ((code - 32) % 16 + 0.5) * cw, (Math.floor((code - 32) / 16) + 0.54) * ch);
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
   gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const aniso = gl.getExtension('EXT_texture_filter_anisotropic') || gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
+  if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(16, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
 }
 // Sets what the board is to say: `lines` of text, the first of which is the
 // header. Flaps that have to change start one after the other, left to right.
@@ -408,10 +475,10 @@ function boardDraw(M) {
     // A flap that is turning is seen edge-on halfway, and shows the next character from there.
     const tall = 0.25 + 0.75 * Math.abs(Math.cos(Math.PI * part));
     const code = FLAPS.charCodeAt((Math.floor(cell.at) + (part >= 0.5)) % n);
-    box(M, board.x + (c - (cols - 1) / 2) * cw, board.y + (rows - 1 - r) * ch + ch * 0.47 * (1 - tall), board.z + 0.3,
-      cw * 0.92, ch * 0.94 * tall, 0.1, r ? ink : dim, code, 3);
+    box(M, board.x - 0.3, board.y + (rows - 1 - r) * ch + ch * 0.47 * (1 - tall), board.z + (c - (cols - 1) / 2) * cw,
+      0.1, ch * 0.94 * tall, cw * 0.92, r ? ink : dim, code, 3);
   }
-  for (const r of board.lamps) box(M, board.x - cols * cw / 2 - 0.9, board.y + (rows - 1 - r) * ch + 0.35, board.z + 0.3, 0.5, 0.5, 0.3, C.failed, -1, 2);
+  for (const r of board.lamps) box(M, board.x - 0.3, board.y + (rows - 1 - r) * ch + 0.35, board.z - cols * cw / 2 - 0.9, 0.3, 0.5, 0.5, C.failed, -1, 2);
 }
 // The lines of the board: the jobs that have run longest, as on the overview.
 function boardLines(jobs) {
@@ -428,17 +495,47 @@ function boardLines(jobs) {
   return [lines, lamps];
 }
 
-// ---- 3D signs: real overhead warehouse signboards and painted tarmac stencils
-// rendered with the WebGL glyph atlas (kind 5) instead of floating 2D overlays.
+// ---- 3D signs: real overhead warehouse signboards, 3-sided aisle markers,
+// PR dock totems, and painted tarmac stencils using the WebGL glyph atlas
+// (kind 5 = ±Z, kind 7 = ±X, kind 8 = +Y floor stencil). No marquees.
+const SIGN_DARK = [0.09, 0.11, 0.14], SIGN_INK = [0.95, 0.97, 1.0], SIGN_SUB = [0.80, 0.85, 0.92];
+function glyphsZ(list, cx, y, z, text, cw, ch, face, col = SIGN_INK) {
+  const n = text.length, add = face < 0 ? 128 : 0;
+  for (let i = 0; i < n; i++) {
+    const code = text.charCodeAt(i);
+    if (code <= 32 || code >= 127) continue;
+    const x = face > 0 ? cx + (i - (n - 1) / 2) * cw : cx + ((n - 1) / 2 - i) * cw;
+    box(list, x, y, z, cw * 0.94, ch * 0.92, 0.04, col, code + add, 5);
+  }
+}
+function glyphsX(list, x, y, cz, text, cw, ch, face, col = SIGN_INK) {
+  const n = text.length, add = face > 0 ? 128 : 0;
+  for (let i = 0; i < n; i++) {
+    const code = text.charCodeAt(i);
+    if (code <= 32 || code >= 127) continue;
+    const z = face < 0 ? cz + (i - (n - 1) / 2) * cw : cz + ((n - 1) / 2 - i) * cw;
+    box(list, x, y, z, 0.04, ch * 0.92, cw * 0.94, col, code + add, 7);
+  }
+}
+// Floor-painted tarmac stencil centered at (x, z) on +Y (kind 8).
+// orient: 'north' (reads along +X from overview/south) or 'east' (reads along +Z from west).
+function stencil(S, x, z, text, size, color = C.wire, orient = 'north', y = 0.016) {
+  const s = text.toUpperCase(), n = s.length, cw = size * 0.68, ch = size;
+  const east = orient === 'east';
+  for (let i = 0; i < n; i++) {
+    const code = s.charCodeAt(i);
+    if (code <= 32 || code >= 127) continue;
+    const off = (i - (n - 1) / 2) * cw;
+    if (east) box(S, x, y, z + off, ch, 0.012, cw * 0.94, color, code + 128, 8);
+    else box(S, x + off, y, z, cw * 0.94, 0.012, ch, color, code, 8);
+  }
+}
 function signBoard3d(S, x, y, z, lines, accent, cw, ch, legs) {
   const maxLen = Math.max(...lines.map(l => l.length));
   const bw = maxLen * cw + 2.4, bh = lines.length * ch + 1.1;
-  const dark = [0.09, 0.11, 0.14], ink = [0.95, 0.97, 1.0];
-  // Main fascia backing + top cap + state-colored bottom accent bar.
-  box(S, x, y, z, bw, bh, 0.45, dark, -1, 0);
+  box(S, x, y, z, bw, bh, 0.45, SIGN_DARK, -1, 0);
   box(S, x, y - 0.32, z, bw + 0.2, 0.32, 0.56, accent, -1, 0);
   box(S, x, y + bh, z, bw + 0.2, 0.22, 0.56, C.wire, -1, 0);
-  // Support legs (full stanchions to floor, or short brackets when crowning the board).
   const span = Math.max(2.2, bw * 0.36);
   for (const side of [-1, 1]) {
     const px = x + side * span;
@@ -449,81 +546,243 @@ function signBoard3d(S, x, y, z, lines, accent, cw, ch, legs) {
       box(S, px, 0, z, 0.85, 0.16, 0.85, C.wire, -1, 0);
     }
   }
-  // Crisp double-sided 3D glyph tiles on front/back of the board.
   lines.forEach((raw, r) => {
     const text = raw.toUpperCase();
     const ly = y + 0.55 + (lines.length - 1 - r) * ch;
-    const x0 = x - (text.length * cw) / 2 + cw / 2;
-    for (let i = 0; i < text.length; i++) {
-      const code = text.charCodeAt(i);
-      if (code <= 32 || code >= 127) continue;
-      box(S, x0 + i * cw, ly, z, cw * 0.96, ch * 0.92, 0.52, ink, code, 5);
-    }
+    glyphsZ(S, x, ly, z + 0.24, text, cw, ch, 1);
+    glyphsZ(S, x, ly, z - 0.24, text, cw, ch, -1);
   });
 }
-// A name plate: a dark board with `text` on both faces, from `x` to the east
-// (or ending there, if `end`), with its foot at `y`. When `text` does not fit
-// in `most` characters, its digital glyphs scroll as a marquee (static under
-// reduced motion). Its board is of pipeline `pi`, so that it dims with it.
-let marquees = [];
-function plate(list, x, y, z, text, cw, ch, pi, most, end, truck) {
-  const overflow = text.length > most;
-  const shown = overflow ? text.slice(0, Math.max(1, most - 2)) + (most > 3 ? '..' : '') : text;
-  const chars = overflow ? most : text.length;
-  const wide = chars * cw + cw * 0.6, x0 = end ? x - wide : x;
-  box(list, x0 + wide / 2, y, z, wide, ch * 1.25, 0.1, [0.09, 0.11, 0.14], pi, 0);
-  if (overflow && !still.matches) {
-    const m = { x0, y, z, text, loop: text + '   -   ', cw, ch, most, pi, truck: truck || null, phase: marquees.length * 3 };
-    marquees.push(m);
-    if (truck) (truck.marquees || (truck.marquees = [])).push(m);
-  } else {
-    for (let i = 0; i < shown.length; i++) {
-      const code = shown.charCodeAt(i);
-      if (code > 32 && code < 127) box(list, x0 + cw * 0.3 + (i + 0.5) * cw, y + ch * 0.12, z, cw * 0.96, ch, 0.14, [0.95, 0.97, 1], code, 5);
-    }
-  }
+// A static name plate: dark backing with `text` reading cleanly on both +Z and -Z faces.
+function plate(list, x, y, z, text, cw, ch, pi, most, end) {
+  const shown = text.length > most ? text.slice(0, Math.max(1, most - 1)) + (most > 3 ? '.' : '') : text;
+  const wide = shown.length * cw + cw * 0.6, x0 = end ? x - wide : x, cx = x0 + wide / 2;
+  box(list, cx, y, z, wide, ch * 1.25, 0.12, SIGN_DARK, pi, 0);
+  glyphsZ(list, cx, y + ch * 0.13, z + 0.075, shown, cw, ch, 1);
+  glyphsZ(list, cx, y + ch * 0.13, z - 0.075, shown, cw, ch, -1);
   return [x0, x0 + wide];
 }
-function marqueesStep(now) {
-  if (!awake() || still.matches || !marquees.length) return;
-  const tick = Math.floor(now / 230);
-  if (tick === marqueesStep.last) return;
-  const cx = cam.x, cz = cam.z;
-  for (const m of marquees) {
-    const dx = m.x0 + m.most * m.cw * 0.5 - cx, dz = m.z - cz;
-    if (dx * dx + dz * dz < 150 * 150) { marqueesStep.last = tick; need = true; return; }
+// Compact upright PR dock totem facing ±X (for the west concourse) with a ±Z blade for north-south scanning.
+function prTotem(S, x, z, p, pi) {
+  const mColon = p.name.match(/^(#\d+)\s+([^:\s]+):(.*)$/);
+  const mPr = !mColon && p.name.match(/^(#\d+)\s+(.*)$/);
+  let tag, head, sub = '';
+  if (mColon) {
+    tag = mColon[1];
+    head = (mColon[1] + ' ' + mColon[2]).slice(0, 21);
+    const br = mColon[3].replace(/\s*\(earlier pipeline\)$/, ' (old)');
+    sub = br.length > 24 ? br.slice(0, 23) + '.' : br;
+  } else if (mPr) {
+    tag = mPr[1];
+    head = mPr[1];
+    sub = mPr[2].length > 24 ? mPr[2].slice(0, 23) + '.' : mPr[2];
+  } else {
+    tag = p.name.slice(0, 8).toUpperCase();
+    head = p.name.slice(0, 18).toUpperCase();
+  }
+  const cw1 = head.length > 14 ? 0.28 : 0.34, ch1 = cw1 * 1.55;
+  const cw2 = sub.length > 18 ? 0.23 : 0.26, ch2 = cw2 * 1.52;
+  const bw = clamp(Math.max(head.length * cw1, sub.length * cw2) + 0.75, 2.6, 6.4);
+  // The board is over the racks, which are 2.1 m high: one who stands between two of them reads it over them.
+  const bh = sub ? ch1 + ch2 + 0.44 : ch1 + 0.46, y0 = 3;
+  const accent = p.sum.failed ? C.failed : p.sum.running ? C.running : p.sum.pending ? C.waiting : C.staged;
+  // Stanchion + main ±X facing board + proportional progress bar (staged, waiting, running, finished, failed).
+  box(S, x, 0, z, 0.16, y0 + bh + 0.12, 0.16, C.post, pi, 0);
+  box(S, x, 0, z, 0.48, 0.1, 0.48, C.wire, pi, 0);
+  box(S, x, y0, z, 0.18, bh, bw, SIGN_DARK, pi, 0);
+  const barW = bw + 0.08, barH = 0.18, s = p.sum;
+  const segs = [
+    [Math.max(0, s.total - s.done - s.running - s.pending), C.staged],
+    [s.pending, C.waiting],
+    [s.running, C.running],
+    [Math.max(0, s.done - s.failed), C.finished],
+    [s.failed, C.failed],
+  ].filter(([n]) => n > 0);
+  const segSum = segs.reduce((a, [n]) => a + n, 0);
+  if (segSum > 0) {
+    const minW = Math.min(0.24, barW / (segs.length * 1.6));
+    const rem = Math.max(0, barW - minW * segs.length);
+    let cz = z - barW / 2;
+    for (const [n, col] of segs) {
+      const w = minW + (n / segSum) * rem;
+      box(S, x, y0 - barH, cz + w / 2, 0.22, barH, w, col, pi, 0);
+      cz += w;
+    }
+  } else {
+    box(S, x, y0 - barH, z, 0.22, barH, barW, accent, pi, 0);
+  }
+  const y1 = sub ? y0 + ch2 + 0.26 : y0 + 0.23;
+  for (const face of [1, -1]) {
+    glyphsX(S, x + face * 0.11, y1, z, head, cw1, ch1, face, SIGN_INK);
+    if (sub) glyphsX(S, x + face * 0.11, y0 + 0.13, z, sub, cw2, ch2, face, SIGN_SUB);
+  }
+  // Projecting ±Z blade mounted cleanly ABOVE the main board so it never obscures the ±X text.
+  const bcw = 0.28, bch = 0.44, bladeW = tag.length * bcw + 0.48;
+  const bx = x + 0.08 + bladeW / 2, by = y0 + bh + 0.14;
+  box(S, x, y0 + bh, z, 0.16, bch + 0.32, 0.16, C.post, pi, 0);
+  box(S, bx, by, z, bladeW, bch + 0.18, 0.12, SIGN_DARK, pi, 0);
+  box(S, bx, by - 0.08, z, bladeW, 0.08, 0.15, accent, pi, 0);
+  glyphsZ(S, bx, by + 0.09, z + 0.075, tag, bcw, bch, 1, SIGN_INK);
+  glyphsZ(S, bx, by + 0.09, z - 0.075, tag, bcw, bch, -1, SIGN_INK);
+  return { lo: [x - 0.25, y0 - 0.12, z - bw / 2], hi: [x + 0.15 + bladeW, by + bch + 0.2, z + bw / 2] };
+}
+// Official Spack company logo (rounded #0f3a80 diamond + amber/white dependency DAG)
+// rasterized cleanly via horizontal RLE into layered 3D relief boxes (hanging or floor mosaic).
+const SPACK_COLS = [null, [0.059, 0.227, 0.502], [1.0, 0.651, 0.0], [0.97, 0.98, 1.0]];
+function spackSample(x, y) {
+  const u = (x + y) * 0.70710678, v = (-x + y) * 0.70710678;
+  const du = Math.max(Math.abs(u) - 71, 0), dv = Math.max(Math.abs(v) - 71, 0);
+  if (Math.hypot(du, dv) > 26) return 0;
+  const seg = (ax, ay, bx, by) => {
+    const vx = bx - ax, vy = by - ay, t = clamp(((x - ax) * vx + (y - ay) * vy) / Math.max(1e-6, vx * vx + vy * vy), 0, 1);
+    return Math.hypot(x - (ax + t * vx), y - (ay + t * vy));
+  };
+  let c = 1;
+  // Back amber dependency edges & nodes (with #0f3a80 stroke rings).
+  if (seg(-11, -80, -64, -18) < 6 || seg(-64, 18, -14, 66) < 6 || seg(-11, -60, -11, 60) < 6) c = 2;
+  for (const [cx, cy] of [[-11, -80], [-80, 0], [0, 80]]) {
+    const d = Math.hypot(x - cx, y - cy);
+    if (d < 25) c = 1;
+    if (d < 19) c = 2;
+  }
+  // Crossing shadow + front white dependency edges & nodes.
+  if (seg(11, -80, -60, -18) < 11) c = 1;
+  if (seg(11, -80, -60, -18) < 5.5 || seg(11, -80, 64, -18) < 6 || seg(64, 18, 14, 66) < 6 || seg(11, -60, 11, 56) < 6) c = 3;
+  for (const [cx, cy] of [[11, -80], [80, 0]]) {
+    const d = Math.hypot(x - cx, y - cy);
+    if (d < 25) c = 1;
+    if (d < 19) c = 3;
+  }
+  return c;
+}
+function spackLogoRows(N, emit) {
+  for (let r = 0; r < N; r++) {
+    const sy = -128 + (r + 0.5) * 256 / N;
+    let c0 = 0, run = 0;
+    for (let col = 0; col <= N; col++) {
+      const v = col < N ? spackSample(-128 + (col + 0.5) * 256 / N, sy) : 0;
+      if (v === run) continue;
+      if (run) emit(r, c0, col, run);
+      c0 = col; run = v;
+    }
   }
 }
-function marqueesDraw(M, now) {
-  const tick = Math.floor(now / 230), cx = cam.x, cz = cam.z;
-  const selPi = selected !== null && scene ? scene.P.findIndex(p => p.id === selected) : -1;
-  const emit = (m, shiftX, dim) => {
-    const mx = m.x0 + shiftX + m.most * m.cw * 0.5, dx = mx - cx, dz = m.z - cz;
-    const near = awake() && !still.matches && (dx * dx + dz * dz < 150 * 150);
-    const L = m.loop.length, period = L + 10;
-    const step = (tick + m.phase) % period;
-    const off = near && step >= 10 ? step - 10 : 0;
-    const col = dim ? [0.42, 0.46, 0.52] : [0.95, 0.97, 1];
-    for (let i = 0; i < m.most; i++) {
-      const code = m.loop.charCodeAt((off + i) % L);
-      if (code > 32 && code < 127) {
-        box(M, m.x0 + shiftX + m.cw * 0.3 + (i + 0.5) * m.cw, m.y + m.ch * 0.12, m.z, m.cw * 0.96, m.ch, 0.14, col, code, 5);
-      }
-    }
+// Ceiling-hung 3D relief Spack emblem + SPACK wordmark over the west concourse (into H, drawn under the roof).
+function spackLogoHang(H, x, y, z, size) {
+  const N = 37, cell = size / N, zLogo = z - 3.3, yMid = y + size / 2;
+  const depths = [0, 0.24, 0.34, 0.44];
+  spackLogoRows(N, (r, c0, c1, val) => {
+    const len = (c1 - c0) * cell, zc = zLogo + ((c0 + c1) / 2 - N / 2) * cell;
+    const yc = y + (N - 1 - r) * cell;
+    box(H, x, yc, zc, depths[val], cell * 1.02, len, SPACK_COLS[val], -1, 0);
+  });
+  // Matching SPACK wordmark fascia beside the diamond, both sharing one ceiling carrier beam.
+  const txt = 'SPACK', cw = 1.25, ch = 1.75, bw = txt.length * cw + 1.8, bh = ch + 0.85;
+  const zWord = z + 2.4, yWord = yMid - bh / 2;
+  box(H, x, yWord, zWord, 0.38, bh, bw, SIGN_DARK, -1, 0);
+  box(H, x, yWord - 0.22, zWord, 0.46, 0.22, bw + 0.16, SPACK_COLS[1], -1, 0);
+  box(H, x, yWord + bh, zWord, 0.46, 0.14, bw + 0.16, SPACK_COLS[2], -1, 0);
+  glyphsX(H, x - 0.21, yWord + 0.42, zWord, txt, cw, ch, -1, SIGN_INK);
+  glyphsX(H, x + 0.21, yWord + 0.42, zWord, txt, cw, ch, 1, SIGN_INK);
+  // Roof carrier beam + slender suspension rods to top of diamond & wordmark.
+  const roofY = ROOF - 0.35;
+  box(H, x, roofY - 0.2, z, 0.22, 0.2, 26, C.post, -1, 0);
+  box(H, x, y + size - 0.2, zLogo, 0.12, roofY - (y + size - 0.2), 0.12, C.post, -1, 0);
+  box(H, x, yWord + bh + 0.14, zWord + bw * 0.28, 0.12, roofY - (yWord + bh + 0.14), 0.12, C.post, -1, 0);
+}
+// Flat floor-painted Spack emblem beside STAGED for Overview & helicopter (top points east +X).
+function spackLogoFloor(S, x, z, size) {
+  const N = 37, cell = size / N;
+  spackLogoRows(N, (r, c0, c1, val) => {
+    const len = (c1 - c0) * cell, zc = z + ((c0 + c1) / 2 - N / 2) * cell;
+    const xc = x + (N / 2 - r - 0.5) * cell;
+    box(S, xc, 0.014, zc, cell * 1.02, 0.012, len, SPACK_COLS[val], -1, 0);
+  });
+}
+// Big overhead architecture-group banner hung from the roof girders into H (drawn only under the roof).
+function groupPortal(H, x, y, zLo, zHi, name, accent) {
+  const span = Math.max(8, zHi - zLo), zMid = (zLo + zHi) / 2;
+  const text = name.toUpperCase();
+  const cw = clamp((span - 2.0) / Math.max(6, text.length), 1.25, 2.3), ch = cw * 1.4;
+  const bw = text.length * cw + 2.6, bh = ch + 1.0;
+  const roofY = ROOF - 0.35, rodH = Math.max(0.5, roofY - (y + bh));
+  box(H, x, y, zMid, 0.48, bh, bw, SIGN_DARK, -1, 0);
+  box(H, x, y - 0.3, zMid, 0.58, 0.3, bw + 0.2, accent, -1, 0);
+  box(H, x, y + bh, zMid, 0.58, 0.2, bw + 0.2, C.wire, -1, 0);
+  const rodOff = Math.max(2.0, bw * 0.38);
+  box(H, x, roofY - 0.2, zMid, 0.24, 0.22, Math.max(bw + 1, 26), C.post, -1, 0);
+  for (const s of [-1, 1]) box(H, x, y + bh + 0.2, zMid + s * rodOff, 0.14, rodH, 0.14, C.post, -1, 0);
+  glyphsX(H, x - 0.26, y + 0.48, zMid, text, cw, ch, -1, SIGN_INK);
+  glyphsX(H, x + 0.26, y + 0.48, zMid, text, cw, ch, 1, SIGN_INK);
+}
+// Compact 4-sided (-X, +X, +Z, -Z) aisle marker at the west curb of a runner pool, showing only what differs from its group.
+function laneMarker(S, x, y, z0, wz, label, accent, big) {
+  const text = label.toUpperCase().slice(0, 14);
+  const zPost = z0 - 0.35;
+  const maxW = big ? Math.min(wz + 1.4, 6.2) : Math.min(wz, 3.6);
+  const cwX = big
+    ? clamp((maxW - 0.5) / Math.max(5, text.length), 0.38, 0.58)
+    : clamp((maxW - 0.4) / Math.max(5, text.length), 0.22, 0.32);
+  const chX = cwX * 1.48, wZ = text.length * cwX + 0.6, bh = chX + 0.38;
+  // Keep the ±X fascia strictly south of zPost so it never crosses the post or the ±Z blade.
+  const zFace = Math.max(z0 + Math.min(wz * 0.5, 2.8), zPost + 0.14 + wZ / 2);
+  // Keep ±Z blade width <= 3.1 m (inside x in [-3.75, -0.65]) so boulevard floor stencils stay 100% unobstructed.
+  const cwZ = big
+    ? clamp((3.1 - 0.44) / Math.max(5, text.length), 0.19, 0.27)
+    : clamp((2.5 - 0.4) / Math.max(5, text.length), 0.16, 0.22);
+  const chZ = cwZ * 1.5, wX = text.length * cwZ + 0.44, bhZ = chZ + 0.26;
+  const by = y + bh + 0.14;
+  // Support post on the lane edge (never blocking the bay entrance) + cantilever bar.
+  box(S, x, 0, zPost, 0.16, by + bhZ, 0.16, C.post, -1, 0);
+  box(S, x, 0, zPost, 0.44, 0.1, 0.44, C.wire, -1, 0);
+  const armLen = Math.max(0.2, zFace - zPost);
+  box(S, x, y + bh - 0.1, (zPost + zFace) / 2, 0.14, 0.12, armLen, C.wire, -1, 0);
+  // Front (-X facing west toward spawn & waiting lane) and back (+X facing runner bays) fascia.
+  box(S, x, y, zFace, 0.2, bh, wZ, SIGN_DARK, -1, 0);
+  box(S, x, y - 0.12, zFace, 0.24, 0.12, wZ + 0.08, accent, -1, 0);
+  glyphsX(S, x - 0.12, y + 0.19, zFace, text, cwX, chX, -1, SIGN_INK);
+  glyphsX(S, x + 0.12, y + 0.19, zFace, text, cwX, chX, 1, SIGN_INK);
+  // Side (±Z facing north/south down the forklift boulevard) blade mounted cleanly ABOVE the ±X fascia.
+  const bx = x - 0.1 - wX / 2;
+  box(S, bx, by, zPost, wX, bhZ, 0.14, SIGN_DARK, -1, 0);
+  box(S, bx, by - 0.1, zPost, wX, 0.1, 0.18, accent, -1, 0);
+  glyphsZ(S, bx, by + 0.13, zPost + 0.085, text, cwZ, chZ, 1, SIGN_INK);
+  glyphsZ(S, bx, by + 0.13, zPost - 0.085, text, cwZ, chZ, -1, SIGN_INK);
+}
+// Classify a pool's tags into an architecture group + concise diff-only lane label.
+const ARCH_GROUPS = [
+  ['x86_64_v3', /\bx86_64_v3\b/i],
+  ['x86_64_v4', /\bx86_64_v4\b/i],
+  ['aarch64', /\baarch64\b/i],
+  ['neoverse_v2', /\bneoverse_v2\b/i],
+  ['ppc64le', /\bppc64le\b/i],
+  ['gpu', /\b(gpu|cuda|rocm)\b/i],
+];
+const SIZE_ORDER = { small: 0, '': 1, medium: 2, large: 3, huge: 4 };
+function poolClassify(tags) {
+  if (tags === null) return { group: 'other', sizeKey: 9, visKey: 2, label: 'UNLISTED' };
+  const tokens = (tags || '').split(/\s+/).filter(Boolean);
+  let group = 'other', archTok = null;
+  for (const [name, rx] of ARCH_GROUPS) {
+    const hit = tokens.find(t => rx.test(t));
+    if (hit) { group = name; archTok = hit.toLowerCase(); break; }
+  }
+  const lower = tokens.map(t => t.toLowerCase());
+  const sizeTok = lower.find(t => t in SIZE_ORDER && t !== '') || '';
+  const visTok = lower.includes('public') ? 'pub' : lower.includes('protected') ? 'prot' : '';
+  const extras = tokens.filter(t => {
+    const l = t.toLowerCase();
+    return l !== archTok && l !== 'spack' && l !== sizeTok && l !== 'public' && l !== 'protected';
+  });
+  const sizeShort = sizeTok === 'medium' ? 'MED' : sizeTok ? sizeTok.toUpperCase() : (extras.length ? '' : 'STD');
+  const parts = [...extras.map(e => e.toUpperCase()), sizeShort, visTok.toUpperCase()].filter(Boolean);
+  const label = parts.length ? parts.join(' ') : (tags ? tags.toUpperCase() : 'NO TAGS');
+  return {
+    group,
+    sizeKey: SIZE_ORDER[sizeTok] ?? 5,
+    visKey: visTok === 'pub' ? 0 : visTok === 'prot' ? 1 : 2,
+    label,
   };
-  for (const m of marquees) {
-    let shiftX = 0;
-    if (m.truck && m.truck.t0 >= 0) {
-      const k = still.matches ? 1 : clamp((now - m.truck.t0) / 4500, 0, 1);
-      shiftX = 170 * (1 - k) ** 3;
-    }
-    emit(m, shiftX, selPi >= 0 && m.pi >= 0 && m.pi !== selPi);
-  }
-  for (const tr of leaving) {
-    if (!tr.marquees) continue;
-    const secs = (now - tr.t0) / 1000, shiftX = still.matches ? 9999 : 2.6 * Math.max(0, secs - 1) ** 2;
-    for (const m of tr.marquees) emit(m, shiftX, false);
-  }
 }
 
 // ---- Cranes: one steel overhead bridge crane per runner pool. Hoists real
@@ -533,7 +792,18 @@ function cranesBuild(S, pools, depth, next, first) {
   const prev = new Map(cranes.map(c => [c.tags, c]));
   cranes = [];
   pools.forEach((q, qi) => {
-    if (!q.bays && !q.waiting) return;
+    // Queue up to 6 jobs that actually entered a bay on this reading (not layout z-shifts).
+    const moved = [];
+    if (!first) for (const j of q.r) {
+      const it = next.get('j' + j.id);
+      if (!it || it.t0 < 0) continue;
+      const was = items.get(it.key);
+      if (was && was.kind === 'run') continue;
+      if (Math.hypot(it.to[0] - it.from[0], it.to[2] - it.from[2]) < 0.6) continue;
+      moved.push(it);
+    }
+    // Only erect a crane runway where jobs wait for a runner or are actively hoisting in.
+    if (!q.w.length && !moved.length) return;
     const zLo = q.z0 - 0.34, zHi = q.z0 + q.wz + 0.34, zMid = (zLo + zHi) / 2;
     let xMin = -LANE - 5, maxH = 3.2;
     for (const j of q.w) {
@@ -549,33 +819,14 @@ function cranesBuild(S, pools, depth, next, first) {
       maxH = Math.max(maxH, it.to[1] + Math.max(it.to[4], it.cage || 0) + (it.beacon ? 1.3 : 0));
     }
     const xMax = Math.max(1, q.cols) * BAY + 0.4;
-    const h = clamp(Math.ceil(maxH + 2.2), 6.8, 17.5);
-    // Static runway rails, end-ties, and spaced stanchions with footplates.
+    const h = clamp(Math.ceil(maxH + 2.4), 7.6, 17.5);
+    // Light overhead runway rails with end portals only (no intermediate floor stanchions).
     const spanX = xMax - xMin, spanZ = zHi - zLo, xMid = (xMin + xMax) / 2;
-    for (const z of [zLo, zHi]) box(S, xMid, h, z, spanX, 0.28, 0.2, C.post, -1, 0);
-    for (const x of [xMin + 0.1, xMax - 0.1]) box(S, x, h + 0.04, zMid, 0.16, 0.2, spanZ, C.post, -1, 0);
-    const posts = [xMin + 0.15, xMax - 0.15];
-    const baysSpan = xMax - xMin;
-    const segs = Math.max(2, Math.round(baysSpan / 16));
-    for (let i = 1; i < segs; i++) posts.push(xMin + baysSpan * i / segs);
-    for (const x of posts) for (const z of [zLo, zHi]) {
-      box(S, x, 0, z, 0.22, h, 0.22, C.post, -1, 0);
-      box(S, x, 0, z, 0.52, 0.12, 0.52, C.wire, -1, 0);
-    }
-    // Hanging 3D pool nameplate mounted cleanly below the south crane runway rail (scrolls if wider than the rail).
-    const tagText = q.tags === null ? 'tags not listed' : q.tags || 'no tags';
-    const maxChars = clamp(Math.floor((xMax - (-LANE + 0.4)) / 0.54), 12, 30);
-    const [px0, px1] = plate(S, -LANE + 0.2, h - 1.18, zHi, tagText, 0.54, 0.82, -1, maxChars, false);
-    for (const bx of [px0 + 0.5, px1 - 0.5]) box(S, bx, h - 0.16, zHi, 0.1, 0.2, 0.1, C.wire, -1, 0);
-    // Queue up to 6 jobs that actually entered a bay on this reading (not layout z-shifts).
-    const moved = [];
-    if (!first) for (const j of q.r) {
-      const it = next.get('j' + j.id);
-      if (!it || it.t0 < 0) continue;
-      const was = items.get(it.key);
-      if (was && was.kind === 'run') continue;
-      if (Math.hypot(it.to[0] - it.from[0], it.to[2] - it.from[2]) < 0.6) continue;
-      moved.push(it);
+    for (const z of [zLo, zHi]) box(S, xMid, h, z, spanX, 0.22, 0.16, C.post, -1, 0);
+    for (const x of [xMin + 0.1, xMax - 0.1]) box(S, x, h + 0.04, zMid, 0.14, 0.18, spanZ, C.post, -1, 0);
+    for (const x of [xMin + 0.15, xMax - 0.15]) for (const z of [zLo, zHi]) {
+      box(S, x, 0, z, 0.18, h, 0.18, C.post, -1, 0);
+      box(S, x, 0, z, 0.44, 0.1, 0.44, C.wire, -1, 0);
     }
     moved.sort((a, b) => b.to[3] - a.to[3] || a.from[0] - b.from[0]);
     const queue = moved.slice(0, 6);
@@ -811,7 +1062,7 @@ function robotsDraw(M, now) {
 }
 
 // ---- Camera. Yaw 0 looks along +x, the way the jobs move, with +z to the right.
-const FOV = 55 * Math.PI / 180, NEAR = 0.5, FAR = 6000;
+const FOV = 60 * Math.PI / 180, FAR = 6000;
 const cam = { x: 0, y: 60, z: 120, yaw: -Math.PI / 2, pitch: -0.6 };
 let vp = new Float32Array(16), basis = null, need = true, fly = null;
 function axes() {
@@ -819,7 +1070,9 @@ function axes() {
   return { f: [cp * cy, sp, cp * sy], s: [-sy, 0, cy], u: [-sp * cy, cp, -sp * sy] };
 }
 function matrices() {
-  const aspect = canvas.width / canvas.height, t = 1 / Math.tan(FOV / 2);
+  const aspect = canvas.width / canvas.height, t = zoom / Math.tan(FOV / 2);
+  // What is near is cut off closer by for one on the floor, who stands next to things, than for one high above it.
+  const NEAR = mode === 'walk' || trans ? clamp(cam.y * 0.05, 0.12, 3) : mode === 'cam' ? clamp(cam.y * 0.08, 0.15, 3) : (mode === 'fork' ? fork : heli).view === 'cab' ? 0.12 : clamp(cam.y * 0.05, 0.3, 2);
   const { f, s, u } = basis = axes();
   const e = [cam.x, cam.y, cam.z], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const view = [s[0], u[0], -f[0], 0, s[1], u[1], -f[1], 0, s[2], u[2], -f[2], 0, -dot(s, e), -dot(u, e), dot(f, e), 1];
@@ -832,7 +1085,7 @@ function matrices() {
 }
 // The ray through a pixel of the view, for picking.
 function ray(px, py) {
-  const { f, s, u } = basis, th = Math.tan(FOV / 2), w = canvas.clientWidth, h = canvas.clientHeight;
+  const { f, s, u } = basis, th = Math.tan(FOV / 2) / zoom, w = canvas.clientWidth, h = canvas.clientHeight;
   const nx = (px / w * 2 - 1) * th * w / h, ny = (1 - py / h * 2) * th;
   const d = [f[0] + s[0] * nx + u[0] * ny, f[1] + s[1] * nx + u[1] * ny, f[2] + s[2] * nx + u[2] * ny];
   const len = Math.hypot(...d);
@@ -855,48 +1108,59 @@ function lookFrom(eye, target) {
   const d = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
   return { x: eye[0], y: eye[1], z: eye[2], yaw: Math.atan2(d[2], d[0]), pitch: Math.atan2(d[1], Math.hypot(d[0], d[2])) };
 }
-// The view from the long side in which the floor from `west` to `east` and
-// `half` to either side just fits between the panels.
-function fit(west, east, half) {
+// The view from above in which all of `parts` just fit beside the panels, each
+// a part of the floor as [west, east, north, south]. It looks east, the way the
+// jobs go and the supervisor looks, with north to south across the screen. Only
+// on a screen that is much higher than wide, where that would be from very far,
+// it looks north from the south side instead.
+function fit(parts) {
   const w = canvas.clientWidth, h = Math.max(1, canvas.clientHeight), th = Math.tan(FOV / 2), wide = w > 1100;
-  const pitch = 0.95, cp = Math.cos(pitch), sp = Math.sin(pitch), cx = (west + east) / 2;
-  // Where the floor is on screen from `d` away when looking at z = `zc`: its
-  // furthest point to a side, and its lowest and highest, as parts of the view from -1 to 1.
-  const seen = (d, zc) => {
-    let side = 0, lo = Infinity, hi = -Infinity;
-    for (const x of [west, east]) for (const z of [-half, half]) for (const y of [0, 6]) {
-      const ez = z - zc - d * cp, ey = y - d * sp, depth = -ez * cp - ey * sp, sy = (ey * cp - ez * sp) / (depth * th);
-      side = Math.max(side, Math.abs(x - cx) / (depth * th * w / h));
-      lo = Math.min(lo, sy); hi = Math.max(hi, sy);
-    }
-    return { side, lo, hi };
-  };
-  // The nearest view in which it is within `across` of the width and between `bottom` and `top`.
-  const nearest = (across, bottom, top) => {
-    let near = 10, far = 5000, zc = 0;
-    for (let i = 0; i < 30; i++) {
-      const d = (near + far) / 2;
-      // Looking further north moves the floor down on the screen: until it is in the middle of its part.
-      let a = -d, b = d;
-      for (let k = 0; k < 24; k++) {
-        const { lo, hi } = seen(d, (a + b) / 2);
-        lo + hi > bottom + top ? b = (a + b) / 2 : a = (a + b) / 2;
-      }
-      const v = seen(d, (a + b) / 2);
-      if (v.side < across && v.lo > bottom && v.hi < top) { far = d; zc = (a + b) / 2; } else near = d;
-    }
-    return { d: far, zc };
-  };
+  const pitch = 0.95, cp = Math.cos(pitch), sp = Math.sin(pitch);
   // Either between the two panels, or below them over the whole width: whichever is nearer.
-  const left = wide ? $('top').offsetWidth + 20 : 0, right = wide ? $('side').offsetWidth + 20 : 0;
+  const shown = id => $(id).offsetWidth ? $(id).offsetWidth + 20 : 0;
+  const left = wide ? shown('top') : 0, right = wide ? shown('side') : 0;
   const under = wide ? Math.max($('top').offsetHeight, $('side').offsetHeight) + 20 : 0;
-  const between = nearest(1 - (left + right) / w - 0.04, -0.86, 0.86), below = nearest(0.94, -0.84, 1 - 2 * under / h - 0.02);
-  const best = wide && below.d < between.d ? below : between;
-  const shift = best === between ? (right - left) / w * best.d * th * w / h : 0;
-  return { x: cx + shift, y: best.d * sp, z: best.zc + best.d * cp, yaw: -Math.PI / 2, pitch: -pitch };
+  // The nearest view of the points `pts`, each [across the screen, away from the camera].
+  const along = pts => {
+    const us = pts.map(q => q[0]), vs = pts.map(q => q[1]), uc = (Math.min(...us) + Math.max(...us)) / 2, mid = (Math.min(...vs) + Math.max(...vs)) / 2;
+    // Where they are on screen from `d` away when looking at `vc`: the furthest
+    // to a side, the lowest and the highest, as parts of the view from -1 to 1.
+    const seen = (d, vc) => {
+      let side = 0, lo = Infinity, hi = -Infinity;
+      for (const [u, v] of pts) for (const y of [0, 6]) {
+        const ev = v - vc + d * cp, ey = y - d * sp, depth = ev * cp - ey * sp, sy = (ey * cp + ev * sp) / (depth * th);
+        side = Math.max(side, Math.abs(u - uc) / (depth * th * w / h));
+        lo = Math.min(lo, sy); hi = Math.max(hi, sy);
+      }
+      return { side, lo, hi };
+    };
+    // That in which they are within `across` of the width and between `bottom` and `top`.
+    const nearest = (across, bottom, top) => {
+      let near = 10, far = 5000, vc = 0;
+      for (let i = 0; i < 30; i++) {
+        const d = (near + far) / 2;
+        // Looking further on moves the floor down on the screen: until it is in the middle of its part.
+        let a = mid - d, b = mid + d;
+        for (let k = 0; k < 24; k++) {
+          const { lo, hi } = seen(d, (a + b) / 2);
+          lo + hi > bottom + top ? a = (a + b) / 2 : b = (a + b) / 2;
+        }
+        const v = seen(d, (a + b) / 2);
+        if (v.side < across && v.lo > bottom && v.hi < top) { far = d; vc = (a + b) / 2; } else near = d;
+      }
+      return { d: far, vc };
+    };
+    const between = nearest(1 - (left + right) / w - 0.04, -0.86, 0.86), below = nearest(0.94, -0.84, 1 - 2 * under / h - 0.02);
+    const best = wide && below.d < between.d ? below : between;
+    return { d: best.d, u: uc + (best === between ? (right - left) / w * best.d * th * w / h : 0), v: best.vc - best.d * cp };
+  };
+  const corners = to => parts.flatMap(([x0, x1, z0, z1]) => [[x0, z0], [x0, z1], [x1, z0], [x1, z1]].map(to));
+  const e = along(corners(([x, z]) => [z, x])), n = along(corners(([x, z]) => [x, -z]));
+  return n.d * 1.6 < e.d ? { x: n.u, y: n.d * sp, z: -n.v, yaw: -Math.PI / 2, pitch: -pitch } : { x: e.v, y: e.d * sp, z: e.u, yaw: 0, pitch: -pitch };
 }
 function goTo(view, jump) {
   if (!view) return;
+  toCam();
   if (jump || still.matches) {
     Object.assign(cam, view);
     fly = null;
@@ -910,8 +1174,8 @@ function goTo(view, jump) {
 // ---- Layout: where everything stands. All lengths are in meters.
 const CUBE = 0.3, PITCH = 0.35;      // a job of which only the number is known
 const RACK_W = 16, RACK_H = 6;       // such cubes across and up: 96 a slice
-const ROW = RACK_W * PITCH + 2.6;    // the width of the row of a pipeline
-const BAY = 3.2, POOL_GAP = 3.2, LANE = 4, APRON = 16;
+const ROW = RACK_W * PITCH + 4.4;    // the width of the row of a pipeline
+const BAY = 3.2, POOL_GAP = 4.6, GROUP_GAP = 10.0, LANE = 8, APRON = 22;
 const POST = 1 / 600, POST_MAX = 12; // meters of post per second waited
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // The side of the box of a job that runs for `secs`: its volume is the time.
@@ -923,8 +1187,12 @@ let items = new Map();         // the boxes of single jobs, which move between t
 const bayOf = new Map();       // the bay of a running job, so that it stays where it is
 
 function build(first) {
-  marquees = [];
   const S = [], W = [], labels = [], picks = [], failCages = [], next = new Map(), views = {}, trucks = [];
+  // What hangs from the roof. It is drawn with the hall, so only for one who is under the roof: from above
+  // it would hide the floor behind it, and there the paint on the floor says the same.
+  const H = [];
+  // Draw the ground slab first in S so pads, belts, and floor stencils always win depth ties.
+  box(S, 0, -1, 0, 20000, 1, 20000, C.floor, -1, 1);
   sparksBeginBuild();
   const P = data.pipelines, exits = new Map(), entries = new Map();
   let cubes = 0;
@@ -952,9 +1220,13 @@ function build(first) {
     next.set(key, { key, kind, job, pi: job.pi, to: v, color, ...more });
   };
 
-  // The pools, one below the other: bays to the right of x = 0, waiting jobs to the left.
-  let zc = 0, cols = 1;
+  // Group pools stably by architecture (center-out by group peak), inside each
+  // group by size (small -> huge) then public/protected. Bays to the right of x = 0,
+  // waiting jobs to the left.
+  let cols = 1;
+  const groupMap = new Map();
   for (const q of pools) {
+    q.meta = poolClassify(q.tags);
     q.r.sort((a, b) => a.t - b.t || a.id - b.id);
     const used = new Set();
     for (const j of q.r) {
@@ -972,12 +1244,37 @@ function build(first) {
     q.rows = clamp(Math.round(Math.sqrt(q.bays / 8)), 1, 6);
     q.cols = Math.ceil(q.bays / q.rows);
     q.wz = q.rows * BAY;
-    q.z0 = zc;
-    zc += q.wz + POOL_GAP;
     cols = Math.max(cols, q.cols);
+    let g = groupMap.get(q.meta.group);
+    if (!g) groupMap.set(q.meta.group, g = { name: q.meta.group, pools: [], peakSum: 0 });
+    g.pools.push(q);
+    g.peakSum += q.peak || q.bays || 0;
   }
-  const poolSpan = Math.max(0, zc - POOL_GAP);
+  const byPeak = [...groupMap.values()].sort((a, b) => b.peakSum - a.peakSum || a.name.localeCompare(b.name));
+  const groups = [];
+  byPeak.forEach((g, i) => (i % 2 ? groups.unshift(g) : groups.push(g)));
+  const orderedPools = [];
+  let zc = 0;
+  groups.forEach((g, gi) => {
+    g.pools.sort((a, b) => a.meta.sizeKey - b.meta.sizeKey || a.meta.visKey - b.meta.visKey
+      || a.meta.label.localeCompare(b.meta.label) || (a.tags || '').localeCompare(b.tags || ''));
+    if (gi > 0) zc += GROUP_GAP;
+    g.z0 = zc;
+    g.pools.forEach((q, qi) => {
+      q.z0 = zc;
+      const nextQ = g.pools[qi + 1];
+      const gap = nextQ ? ((q.bays >= 8 || nextQ.bays >= 8) ? POOL_GAP : 2.6) : 0;
+      zc += q.wz + gap;
+      orderedPools.push(q);
+    });
+    g.z1 = zc;
+    g.title = groups.length === 1 && g.name === 'other' ? 'RUNNERS' : g.name.toUpperCase();
+  });
+  pools.length = 0;
+  pools.push(...orderedPools);
+  const poolSpan = Math.max(0, zc);
   for (const q of pools) q.z0 -= poolSpan / 2;
+  for (const g of groups) { g.z0 -= poolSpan / 2; g.z1 -= poolSpan / 2; }
   bayOf.clear();
 
   let depth = 8;
@@ -1009,7 +1306,9 @@ function build(first) {
 
   let running = 0;
   for (const q of pools) {
-    box(S, -LANE - depth / 2 - 0.5, 0, q.z0 + q.wz / 2, depth + 1, 0.03, q.wz, C.lane, -1, 0);
+    // Only paint a full waiting lane pad where jobs actually wait; idle pools get a compact 3.2m staging curb.
+    const laneW = q.waiting ? Math.max(q.deep + 1.6, 5) : 3.2;
+    box(S, -LANE - laneW / 2, 0, q.z0 + q.wz / 2, laneW, 0.03, q.wz, C.lane, -1, 0);
     // The tide line: a frame over the waiting jobs at the height of the usual
     // wait for these runners. A box above it has waited longer than usual.
     if (q.wait != null && q.waiting) {
@@ -1046,11 +1345,35 @@ function build(first) {
     }
     lines.push((q.r.length + q.anon.length) + ' jobs run' + (q.peak ? ', and at most ' + q.peak + ' did at once this week' : ''));
     const tags = q.tags === null ? 'tags not listed' : q.tags || 'no tags';
+    const active = q.r.length > 0 || q.anon.length > 0 || q.waiting > 0;
+    const laneAccent = (q.r.length || q.anon.length) ? C.running : q.waiting ? C.waiting : C.post;
+    // Compact 3-sided (-X, ±Z) aisle marker at the west curb of each pool (lower profile for tiny idle pools).
+    if (q.bays || q.waiting) {
+      const big = active || q.bays >= 6;
+      laneMarker(S, -0.55, big ? 3.7 : 0.72, q.z0, q.wz, q.meta.label, laneAccent, big);
+    }
     picks.push({ lo: [-LANE - q.deep - 0.5, -0.5, q.z0], hi: [Math.max(1, q.cols) * BAY, 0.06, q.z0 + q.wz], pi: -1,
       info: { p: { name: 'Runners with these tags' }, title: tags, lines } });
   }
+  // Tarmac architecture-group stencils in the central boulevard (orient 'east' for overview & helicopter)
+  // plus subtle dashed cross-aisles between wings.
+  const stencilInk = C.ink.map((v, i) => v * 0.8 + C.wire[i] * 0.2);
+  const groupPads = [];
+  groups.forEach((g, gi) => {
+    const zMid = (g.z0 + g.z1) / 2, span = Math.max(6, g.z1 - g.z0);
+    const sz = clamp((span - 1.4) / (g.title.length * 0.68), 3.2, 4.1);
+    stencil(S, -5.85, zMid, g.title, sz, stencilInk, 'east');
+    const halfW = g.title.length * sz * 0.34 + 1.5;
+    groupPads.push([zMid - halfW, zMid + halfW]);
+    if (gi > 0) {
+      const aisleZ = g.z0 - GROUP_GAP * 0.5;
+      for (let dx = -LANE - depth; dx < cols * BAY; dx += 6) {
+        box(S, dx + 1.5, 0.008, aisleZ, 2.8, 0.01, 0.18, C.post, -1, 0);
+      }
+    }
+  });
 
-  // The pipelines, one row each: staged jobs on the left and finished ones on the right.
+  // The pipelines, one row each: staged jobs at the west end and finished ones at the east end.
   const rowSpan = P.length * ROW;
   let west = xStaged - 8, east = xDone + 8;
   P.forEach((p, pi) => {
@@ -1082,14 +1405,13 @@ function build(first) {
       picks.push({ lo: [x - len, 0, z0], hi: [x, RACK_H * PITCH, z0 + RACK_W * PITCH], pi,
         info: { p, title: name(s), lines: [num(todo) + ' jobs staged: they cannot start until jobs they depend on have finished'] } });
       const fitStaged = Math.floor((len - 0.2) / 0.3);
-      if (fitStaged >= 5) plate(S, x - len, RACK_H * PITCH + 0.1, south, name(s), 0.3, 0.42, pi, fitStaged);
+      if (fitStaged >= 8) plate(S, x - len, RACK_H * PITCH + 0.1, south, name(s), 0.3, 0.42, pi, fitStaged);
       x -= len + 1;
     }
     west = Math.min(west, x);
-    // The name of the pipeline stands at the head of its staged jobs, on two legs.
-    const [w0, w1] = plate(S, xStaged + 1.2, 1.3, south + 0.4, p.name, 0.5, 0.8, pi, 28);
-    for (const lx of [w0 + 0.3, w1 - 0.3]) box(S, lx, 0, south + 0.4, 0.12, 1.3, 0.12, C.post, pi, 0);
-    picks.push({ lo: [w0, 1.3, south + 0.3], hi: [w1, 2.3, south + 0.5], pi, info: { p, title: p.name, lines: [p.facts] } });
+    // Upright PR dock totem at the head of its staged stacks (faces ±X concourse + ±Z blade).
+    const totemBox = prTotem(S, xStaged + 1.6, z, p, pi);
+    picks.push({ ...totemBox, pi, info: { p, title: p.name, lines: [p.facts] } });
 
     x = xDone;
     const failed = [];
@@ -1119,7 +1441,7 @@ function build(first) {
       picks.push({ lo: [x, 0, z0], hi: [x + len, RACK_H * PITCH, z0 + RACK_W * PITCH], pi,
         info: { p, title: name(s), lines: [num(s.done) + ' of ' + num(s.total) + ' jobs finished' + (s.fail.length ? ', ' + s.fail.length + ' of them failed' : '')] } });
       const fitDone = Math.floor((len - 0.2) / 0.3);
-      if (fitDone >= 5) plate(truck.parts, x, RACK_H * PITCH + 0.1, south, name(s), 0.3, 0.42, pi, fitDone, false, truck);
+      if (fitDone >= 8) plate(truck.parts, x, RACK_H * PITCH + 0.1, south, name(s), 0.3, 0.42, pi, fitDone, false);
       x += len + 1;
     }
     Object.assign(truck, { s1: S.length, x1: Math.max(x - 1, truck.x0 + 2) });
@@ -1134,49 +1456,73 @@ function build(first) {
     }
     east = Math.max(east, truck.front + 2);
     // The vehicle carries the name of its pipeline along its side, and leaves with it.
-    const [b0, b1] = plate(truck.parts, truck.front - 0.4, 2.7, south + 0.4, p.name, 0.5, 0.8, pi, 26, true, truck);
+    const [b0, b1] = plate(truck.parts, truck.front - 0.4, 2.7, south + 0.4, p.name, 0.46, 0.72, pi, 24, true);
     for (const lx of [b0 + 0.3, b1 - 0.3]) box(truck.parts, lx, 0, south + 0.4, 0.12, 2.7, 0.12, C.post, pi, 0);
     picks.push({ lo: [b0, 2.7, south + 0.3], hi: [b1, 3.7, south + 0.5], pi, info: { p, title: p.name, lines: [p.facts] } });
   });
   sparksEndBuild();
 
-  // The floor, painted zone dividers, real 3D overhead category signs, and viewpoints.
-  const half = Math.max(rowSpan, poolSpan, 30) / 2 + 6;
-  box(S, 0, -1, 0, 20000, 1, 20000, C.floor, -1, 1);
+  // Painted zone dividers, real 3D overhead category signs, and viewpoints.
+  const half = Math.max(rowSpan, poolSpan, 30) / 2 + 10;
   // Subtle painted floor stripes dividing the four zones + dashed forklift avenue centerline.
   for (const sx of [xStaged + APRON * 0.45, xDone - APRON * 0.45]) {
     box(S, sx, 0.008, 0, 0.28, 0.01, half * 2, C.post, -1, 0);
   }
   for (let dz = -half + 2; dz < half - 2; dz += 5) {
+    if (groupPads.some(([a, b]) => dz >= a && dz <= b)) continue;
     box(S, -LANE / 2, 0.008, dz, 0.18, 0.01, 2.2, C.post, -1, 0);
   }
-  // The board stands behind the bays and faces the hall.
+  // The split-flap board hangs from the roof where the bays end, centred on z = 0 and facing west (-X): the
+  // end wall of the runners, which every lane points at. Nothing of it is on the floor, and it is past the
+  // reach of the cranes. Like all that hangs from the roof it is not there for one who looks from above.
   const bw = BOARD.cols * BOARD.cw, bh = BOARD.rows * BOARD.ch, dark = [0.075, 0.085, 0.1];
-  Object.assign(board, { x: cols * BAY / 2, y: 4.5, z: -half - 8 });
-  box(S, board.x, board.y - 0.5, board.z, bw + 3.4, bh + 1, 0.5, dark, -1, 0);
-  for (const side of [-1, 1]) box(S, board.x + side * (bw / 2 - 2), 0, board.z - 0.1, 0.5, board.y - 0.5, 0.3, dark, -1, 0);
-  // Overhead 3D category signboards.
-  signBoard3d(S, xStaged - 6, 12.2, -half - 2, ['STAGED'], C.staged, 2.2, 3.2, 0);
-  signBoard3d(S, -LANE - depth / 2, 12.2, -half - 2, ['WAITING', 'FOR A RUNNER'], C.waiting, 1.9, 2.6, 0);
-  signBoard3d(S, board.x, board.y + bh + 1.15, board.z, ['RUNNING'], C.running, 2.4, 3.3, 0.9);
-  signBoard3d(S, xDone - 4, 12.2, -half - 2, ['FINISHED'], C.finished, 2.2, 3.2, 0);
+  Object.assign(board, { x: cols * BAY + 3, y: 7.2, z: 0 });
+  box(H, board.x, board.y - 0.5, board.z, 0.5, bh + 1, bw + 3.4, dark, -1, 0);
+  const hung = board.y + bh + 0.5, beam = 29.3;
+  box(H, board.x, beam, board.z, 0.5, 0.7, bw + 8, C.post, -1, 0);
+  for (const side of [-1, 1]) box(H, board.x, hung, board.z + side * (bw / 2 - 0.6), 0.22, beam - hung, 0.22, C.post, -1, 0);
+  // West-facing RUNNING crown atop the board + large east-oriented tarmac zone stencils for Overview & helicopter.
+  {
+    const cw = 2.0, ch = 2.8, txt = 'RUNNING', cwW = txt.length * cw + 2.4, cy = board.y + bh + 1.15;
+    box(H, board.x, cy, board.z, 0.45, ch + 1.0, cwW, SIGN_DARK, -1, 0);
+    box(H, board.x, cy - 0.3, board.z, 0.56, 0.3, cwW + 0.2, C.running, -1, 0);
+    box(H, board.x, cy + ch + 1.0, board.z, 0.56, 0.2, cwW + 0.2, C.wire, -1, 0);
+    for (const s of [-1, 1]) box(H, board.x, cy - 0.9, board.z + s * (cwW * 0.36), 0.34, 0.9, 0.34, C.wire, -1, 0);
+    glyphsX(H, board.x - 0.24, cy + 0.48, board.z, txt, cw, ch, -1, SIGN_INK);
+    glyphsX(H, board.x + 0.24, cy + 0.48, board.z, txt, cw, ch, 1, SIGN_INK);
+  }
+  stencil(S, west - 7.5, 0, 'STAGED', 10.5, C.staged, 'east');
+  stencil(S, -LANE - depth + 2.5, 0, 'WAITING', 9.2, C.waiting, 'east');
+  stencil(S, cols * BAY + 13.5, 0, 'RUNNING', 9.5, C.running, 'east');
+  stencil(S, east + 7.5, 0, 'FINISHED', 10.5, C.finished, 'east');
   const longest = pools.flatMap(q => q.r).sort((a, b) => b.ran - a.ran || a.id - b.id).slice(0, BOARD.rows - 1);
   boardSay(...boardLines(longest), false);
   longest.forEach((j, i) => {
     const y = board.y + (BOARD.rows - 2 - i) * BOARD.ch;
-    picks.push({ lo: [board.x - bw / 2, y, board.z], hi: [board.x + bw / 2, y + BOARD.ch, board.z + 0.4], pi: j.pi, jump: 'j' + j.id });
+    picks.push({ lo: [board.x - 0.4, y, board.z - bw / 2], hi: [board.x, y + BOARD.ch, board.z + bw / 2], pi: j.pi, jump: 'j' + j.id, roof: true });
   });
-  views.board = lookFrom([board.x, board.y + bh * 0.4, board.z + bw * 1.75], [board.x, board.y + bh * 0.45, board.z]);
+  views.board = lookFrom([board.x - bw * 1.45, board.y + bh * 0.42, board.z], [board.x, board.y + bh * 0.45, board.z]);
   const width = east - west, cx = (east + west) / 2;
-  views.overview = fit(west, east, half);
-  views.staged = lookFrom([xStaged + 12, 10, rowSpan / 2 + 12], [xStaged - 12, 0, 0]);
-  views.waiting = lookFrom([-LANE - depth - 16, 12, poolSpan / 2 + 6], [-LANE, 0, -poolSpan / 8]);
-  views.running = lookFrom([-LANE - 8, 16, poolSpan / 2 + 10], [cols * BAY * 0.4, 0, -poolSpan / 8]);
-  views.finished = lookFrom([xDone - 12, 10, rowSpan / 2 + 12], [xDone + 14, 0, 0]);
+  // The racks of the staged jobs are far fewer across than the lanes: the view fits around both, not around all the floor.
+  views.overview = fit([[west + 4, xStaged + 4, -rowSpan / 2, rowSpan / 2], [-LANE - depth - 3, east - 4, -poolSpan / 2 - 3, poolSpan / 2 + 3]]);
+  // The four areas from nearer by, each looking east as the supervisor does. Those of the
+  // waiting and the running jobs look at where most of them are, as the lanes are too many to see at once.
+  const middle = count => {
+    let n = 0, z = 0;
+    for (const q of pools) { n += count(q); z += count(q) * (q.z0 + q.wz / 2); }
+    return n ? z / n : 0;
+  };
+  const back = Math.max(22, rowSpan * 0.42), zw = middle(q => q.waiting), zr = middle(q => q.r.length + q.anon.length);
+  views.staged = lookFrom([xStaged - 4 - back, 4 + back * 0.5, 0], [xStaged + 4, 0, 0]);
+  views.waiting = lookFrom([-LANE - depth - 44, 26, zw], [-LANE - depth / 3, 0, zw]);
+  views.running = lookFrom([-LANE - 34, 32, zr], [cols * BAY * 0.3, 0, zr]);
+  views.finished = lookFrom([xDone - 6 - back, 4 + back * 0.5, 0], [xDone + 8, 0, 0]);
 
   // Jobs move from where they were. A new one comes from the staged jobs of
   // its stack, and one that ran and is gone leaves for the finished ones.
-  const t = performance.now(), belts = beltsBuild(S, pools, P, trucks, cols);
+  const prevRunTags = new Set();
+  for (const old of items.values()) if (old.kind === 'run') prevRunTags.add(old.tags);
+  const t = performance.now(), belts = beltsBuild(S, pools, P, trucks, cols, prevRunTags);
   let onBelt = 0;
   events = [];
   if (!first) for (const it of next.values()) {
@@ -1202,12 +1548,25 @@ function build(first) {
   failsBuild();
   trucksBuild(scene, trucks, first, t);
   cranesBuild(S, pools, depth, next, first);
+  // Big overhead architecture-group banners hung from the roof along the west bay curb (drawn only under the roof).
+  for (const g of groups) {
+    const gRun = g.pools.some(q => q.r.length || q.anon.length);
+    const gWait = g.pools.some(q => q.waiting);
+    const gAccent = gRun ? C.running : gWait ? C.waiting : C.post;
+    let topH = 9.4;
+    for (const c of cranes) if (c.zHi >= g.z0 - 1 && c.zLo <= g.z1 + 1) topH = Math.max(topH, c.h + 0.8);
+    groupPortal(H, -0.55, Math.min(18.5, topH + 1.1), g.z0, g.z1, g.title, gAccent);
+  }
+  if (/spack/i.test(data.repo || '')) {
+    spackLogoHang(H, xStaged + 15, 8.4, P.length % 2 ? ROW / 2 : 0, 3.2);
+    spackLogoFloor(S, west - 7.5, -31, 11);
+  }
   robotsBuild(W, pools, next);
   items = next;
   catBuild(pools, picks, first);
   solid.set(S, gl.STATIC_DRAW);
   frames.set(W, gl.STATIC_DRAW);
-  scene = { labels, picks, views, fog: 0.22 / Math.max(width, 2 * half), per, P, total, running, pools, xStaged, xDone, half, trucks, S, events, cranes, failCages };
+  scene = { labels, picks, views, fog: 0.22 / Math.max(width, 2 * half), per, P, total, running, pools, xStaged, xDone, half, trucks, S, hung: H, events, cranes, failCages };
   // What was pointed at or picked is of the floor before: the picked job is
   // found again if it is still there, and an open search is done again.
   hovered = null;
@@ -1308,6 +1667,7 @@ function hud() {
     fill(sel, { p, title: p.name, lines: [p.facts].concat(p.unstarted ? [p.unstarted + ' stacks have not been generated yet'] : []), at: p.at }, true);
     sel.querySelector('p').remove();
   } else sel.textContent = '';
+  $('side').classList.toggle('empty', !sel.textContent);
 }
 function select(pipeline, target) {
   selected = pipeline;
@@ -1347,6 +1707,7 @@ function lightsUpload(blink, u) {
     const flash = now - fork.honkT < 280;
     push(fork.x + Math.cos(fork.yaw) * 5.2, fork.z + Math.sin(fork.yaw) * 5.2, flash ? 13.5 : 10.5, flash ? 1.45 : 0.95, warm);
   }
+  if (mode === 'heli' && heli.y < 60) push(heli.x + Math.cos(heli.yaw) * (3 + heli.y * 0.4), heli.z + Math.sin(heli.yaw) * (3 + heli.y * 0.4), 9 + heli.y * 0.5, 0.95, warm);
   for (const it of items.values()) {
     if (!it.beacon) continue;
     push(it.now[0], it.now[2], 10.5, pulse, blink ? C.failed : C.slow);
@@ -1458,14 +1819,23 @@ function resize() {
   canvas.height = h;
   need = true;
 }
-function draw(blink) {
-  matrices();
-  const M = [], F = [], now = performance.now();
+// ---- The jobs, as boxes. Most frames are drawn because the eye moved, not a
+// job, so their boxes are kept from one frame to the next for as long as all
+// that they are made from is the same: where each job is, its color, whether it
+// is pointed at, and the colors of the theme. That is compared number by
+// number, so nothing has to remember to say that a job changed. With ?check
+// in the address they are also built again every frame and compared.
+const PERF = /[?&]perf\b/.test(location.search), CHECK = /[?&]check\b/.test(location.search);
+const jobs = { key: new Float64Array(0), next: new Float64Array(0), n: -1, M: null, F: null, kept: 0, built: 0, stale: 0, boxes: 0 };
+const jobIds = new WeakMap(), jobKinds = {};
+let jobIdLast = 0;
+function jobsBuild(now) {
+  const M = [], F = [];
   for (const it of items.values()) {
     const v = wobPos(it, now), lit = it === hovered || it === picked || (tour && tour.list[tour.i].key === it.key);
     const color = lit ? it.color.map(c => c + (1 - c) * 0.4) : it.color;
     contactShadow(M, it);
-    if (v[6] > 0.02) box(M, v[0], v[1], v[2], Math.min(0.3, v[3] * 0.5), v[6], Math.min(0.3, v[5] * 0.5), C.post, it.pi, 0);
+    if (v[6] > 0.02) box(M, v[0], v[1], v[2], Math.min(0.3, v[3] * 0.5), v[6], Math.min(0.3, v[5] * 0.5), C.post, it.pi, 0.25);
     if (it.kind !== 'fail' || !failDraw(M, it, v, color)) box(M, v[0], v[1] + v[6], v[2], v[3], v[4], v[5], color, it.pi, 0);
     if (v[3] >= EMBLEM_MIN && it.kind !== 'fail') emblemDraw(M, it, v, color);
     if (it.cage) box(F, v[0], v[1], v[2], it.cage + 0.05, it.cage + 0.03, it.cage + 0.05, C.wire, it.pi, 0);
@@ -1476,8 +1846,61 @@ function draw(blink) {
       box(M, v[0], top + 0.8, v[2], 0.45, 0.45, 0.45, C.failed, it.pi, 2);
     }
   }
-  boardDraw(M);
-  marqueesDraw(M, now);
+  return [new Float32Array(M), new Float32Array(F)];
+}
+function jobsDraw(now) {
+  const size = 21 + items.size * 15, focus = tour ? tour.list[tour.i].key : null;
+  if (jobs.next.length < size) jobs.next = new Float64Array(size * 2);
+  const k = jobs.next;
+  let n = 0, same = jobs.M !== null && jobs.n === size;
+  for (const c of [C.pad, C.lane, C.floor, C.post, C.wire, C.failed, C.ink]) { k[n++] = c[0]; k[n++] = c[1]; k[n++] = c[2]; }
+  for (const it of items.values()) {
+    // One that sways after a bump is somewhere else every frame.
+    if (it.wob) same = false;
+    const v = it.now, c = it.color, j = it.job;
+    for (let i = 0; i < 7; i++) k[n++] = v[i];
+    k[n++] = c[0]; k[n++] = c[1]; k[n++] = c[2];
+    k[n++] = it.pi;
+    k[n++] = it.cage || 0;
+    k[n++] = (it.beacon ? 1 : 0) + (it === hovered || it === picked || focus === it.key ? 2 : 0) + (it === picked ? 4 : 0);
+    k[n++] = jobKinds[it.kind] || (jobKinds[it.kind] = Object.keys(jobKinds).length + 1);
+    k[n++] = j ? jobIds.get(j) || (jobIds.set(j, ++jobIdLast), jobIdLast) : 0;
+  }
+  if (same) { const was = jobs.key; for (let i = 0; i < n; i++) if (was[i] !== k[i]) { same = false; break; } }
+  if (same && CHECK) {
+    const [M, F] = jobsBuild(now), differs = (a, b) => a.length !== b.length || a.some((x, i) => x !== b[i]);
+    if (differs(M, jobs.M) || differs(F, jobs.F)) { jobs.stale++; (window.errs || (window.errs = [])).push('the kept boxes of the jobs are stale'); console.warn('the kept boxes of the jobs are stale'); same = false; }
+  }
+  if (same) { jobs.kept++; return; }
+  [jobs.M, jobs.F] = jobsBuild(now);
+  jobs.next = jobs.key; jobs.key = k; jobs.n = size;
+  jobs.built++; jobs.boxes += jobs.M.length / STRIDE;
+  jobBoxes.set(jobs.M, gl.DYNAMIC_DRAW);
+  jobFrames.set(jobs.F, gl.DYNAMIC_DRAW);
+}
+// With ?perf in the address: what a frame costs on this machine, in a corner.
+const perf = { el: null, at: 0, frames: 0, ms: 0, worst: 0, last: 0, gap: 0, slow: 0, boxes: 0 };
+function perfNote(ms, now, boxes) {
+  if (!perf.el) { perf.el = document.body.appendChild(document.createElement('div')); perf.el.className = 'panel'; perf.el.style.cssText = 'inset: 10px 10px auto auto; z-index: 3; font-variant-numeric: tabular-nums; white-space: pre; pointer-events: none;'; }
+  // The time since the frame before, when that was drawn too: what the machine really took, drawing included.
+  if (perf.last && now - perf.last < 250) { perf.gap += now - perf.last; perf.slow = Math.max(perf.slow, now - perf.last); perf.pairs = (perf.pairs || 0) + 1; }
+  perf.last = now; perf.frames++; perf.ms += ms; perf.worst = Math.max(perf.worst, ms); perf.boxes += boxes;
+  if (now - perf.at < 1000) return;
+  const f = perf.frames, pairs = perf.pairs || 0;
+  perf.el.textContent = f + ' frames drawn in the last second\n' +
+    (pairs ? 'frame to frame ' + (perf.gap / pairs).toFixed(1) + ' ms, worst ' + perf.slow.toFixed(1) + '\n' : '') +
+    'JavaScript per frame ' + (perf.ms / f).toFixed(2) + ' ms, worst ' + perf.worst.toFixed(1) + '\n' +
+    'boxes built per frame ' + Math.round(perf.boxes / f) + ' of ' + Math.round((jobs.M ? jobs.M.length / STRIDE : 0) + perf.moving) + ' that move, ' + scene.S.length / STRIDE + ' that do not\n' +
+    'jobs kept ' + jobs.kept + ', built ' + jobs.built + (CHECK ? ', stale ' + jobs.stale : '') + '\n' +
+    canvas.width + ' × ' + canvas.height + ' pixels';
+  Object.assign(perf, { at: now, frames: 0, ms: 0, worst: 0, gap: 0, slow: 0, pairs: 0, boxes: 0 });
+  jobs.kept = jobs.built = 0;
+}
+function draw(blink) {
+  matrices();
+  const M = [], F = [], now = performance.now(), builtBefore = jobs.boxes;
+  jobsDraw(now);
+  if (cam.y < ROOF - 1) boardDraw(M);
   cranesDraw(M);
   robotsDraw(M, now);
   trucksDraw(M, F, now);
@@ -1485,10 +1908,11 @@ function draw(blink) {
   catDraw(M, now);
   arcsDraw(M, now);
   findDraw(M, F);
-  forkDraw(M, now);
+  padsDraw(M);
   sparksDraw(M, now);
   moving.set(M, gl.DYNAMIC_DRAW);
   movingFrames.set(F, gl.DYNAMIC_DRAW);
+  perf.moving = M.length / STRIDE; perf.now = jobs.boxes - builtBefore + perf.moving;
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(...C.sky, 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -1497,20 +1921,25 @@ function draw(blink) {
   const u = prog.u, P = scene.P;
   gl.useProgram(prog.p);
   gl.uniformMatrix4fv(u.vp, false, vp);
+  gl.uniformMatrix4fv(u.model, false, IDENT);
   gl.uniform3f(u.eye, cam.x, cam.y, cam.z);
   gl.uniform3fv(u.fog, C.sky);
   gl.uniform3fv(u.grid, C.grid);
   gl.uniform3fv(u.floor, C.floor);
-  gl.uniform1f(u.fogk, scene.fog);
+  // From the floor the far end of the hall is in a haze, which is what makes it look as large as it is; from above there is next to none.
+  gl.uniform1f(u.fogk, Math.max(scene.fog, 0.0026 * clamp(1 - cam.y / 80, 0, 1) ** 2));
   gl.uniform1f(u.sel, P.findIndex(p => p.id === selected));
   gl.uniform1f(u.blink, blink ? 1.25 : 0.5);
   lightsUpload(blink, u);
   gl.uniform1i(u.atlas, 0);
   gl.uniform1f(u.lines, 0);
   solid.draw();
+  jobBoxes.draw();
   moving.draw();
+  vehiclesDraw(u, now);
   gl.uniform1f(u.lines, 1);
   frames.draw();
+  jobFrames.draw();
   movingFrames.draw();
 }
 
@@ -1708,16 +2137,17 @@ function emblemDraw(M, it, v, color) {
 // the trunk along the docks, and from there a spur goes to the vehicle of each
 // pipeline. A job that failed rides the same way, to the cage.
 const BELT_Y = 0.32, BELT_SPEED = 22;
-function beltsBuild(S, pools, P, trucks, cols) {
+function beltsBuild(S, pools, P, trucks, cols, prevRunTags) {
   const strip = (x0, z0, x1, z1) => {
     const x = (x0 + x1) / 2, z = (z0 + z1) / 2, lx = Math.abs(x1 - x0) + 0.34, lz = Math.abs(z1 - z0) + 0.34;
     box(S, x, 0, z, lx, BELT_Y - 0.04, lz, C.post, -1, 0);
     box(S, x, BELT_Y - 0.04, z, lx - 0.1, 0.03, lz - 0.1, C.wire, -1, 0);
   };
-  const trunk = cols * BAY + 5;
+  const trunk = cols * BAY + 6;
   let lo = Infinity, hi = -Infinity;
   for (const q of pools) {
-    if (!q.bays) continue;
+    const needBelt = q.bays && (q.r.length || q.anon.length || q.waiting || (prevRunTags && prevRunTags.has(q.tags)));
+    if (!needBelt) { q.beltX = undefined; q.beltZ = undefined; continue; }
     Object.assign(q, { beltX: q.cols * BAY + 1, beltZ: q.z0 + q.wz });
     for (let r = 1; r <= q.rows; r++) strip(BAY / 2, q.z0 + r * BAY, q.beltX, q.z0 + r * BAY);
     if (q.rows > 1) strip(q.beltX, q.z0 + BAY, q.beltX, q.beltZ);
@@ -1912,7 +2342,7 @@ function tourNext(first) {
 }
 function tourStart(tv) {
   if (!scene) return;
-  if (fork.on) driveStop();
+  toCam();
   document.body.classList.toggle('tv', !!tv);
   tour = { i: 0 };
   ride = fly = null;
@@ -1966,7 +2396,7 @@ function tourStep(dt) {
 function rideStart() {
   const it = picked && picked.job && items.get(picked.key);
   if (!it) return;
-  if (fork.on) driveStop();
+  toCam();
   tour = fly = null;
   ride = it.key;
   cam.pitch = Math.max(cam.pitch, -0.35);
@@ -1994,22 +2424,28 @@ for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel']) {
   addEventListener(type, () => { if (!awake()) need = true; lastInput = performance.now(); }, { capture: true, passive: true });
 }
 let moved = 0, last = 0;
-function pick(px, py) {
+function pick(px, py, reach) {
   if (!basis || !scene) return null;
   const d = ray(px, py);
-  let best = null, at = Infinity;
+  let best = null, at = reach || Infinity;
   for (const it of items.values()) {
     const v = it.now;
     const t = hit(d, [v[0] - v[3] / 2, v[1] + v[6], v[2] - v[5] / 2], [v[0] + v[3] / 2, v[1] + v[6] + v[4], v[2] + v[5] / 2]);
     if (t < at) { at = t; best = it; }
   }
   for (const p of scene.picks) {
+    if (p.roof && cam.y >= ROOF - 1) continue;
+    const t = hit(d, p.lo, p.hi);
+    if (t < at) { at = t; best = p; }
+  }
+  for (const p of vehiclePicks()) {
     const t = hit(d, p.lo, p.hi);
     if (t < at) { at = t; best = p; }
   }
   return best;
 }
 function tip(e) {
+  mouseAt = performance.now();
   const target = pointers.size ? null : pick(e.clientX, e.clientY), el = $('tip');
   if (target !== hovered) need = true;
   hovered = target;
@@ -2022,6 +2458,8 @@ function tip(e) {
 }
 function step(forward, strafe, up) {
   const { f, s } = basis || axes(), flat = Math.hypot(f[0], f[2]) || 1;
+  if (mode === 'walk') walkTo(me.x + f[0] / flat * forward + s[0] * strafe, me.z + f[2] / flat * forward + s[2] * strafe);
+  if (mode !== 'cam') return void (need = true);
   cam.x += f[0] / flat * forward + s[0] * strafe;
   cam.z += f[2] / flat * forward + s[2] * strafe;
   cam.y = clamp(cam.y + up, 0.8, 1500);
@@ -2042,9 +2480,10 @@ canvas.addEventListener('pointermove', e => {
   const dx = e.clientX - was[0], dy = e.clientY - was[1];
   moved += Math.abs(dx) + Math.abs(dy);
   if (pointers.size === 1) {
-    // Dragging pulls the view along, as on a map.
-    cam.yaw -= dx * 0.004;
-    cam.pitch = clamp(cam.pitch + dy * 0.004, -1.55, 1.2);
+    // Dragging pulls the view along, as on a map: that of the camera, of the one who walks, or of the driver.
+    const who = mode === 'cam' ? cam : mode === 'walk' ? me : look, by = 0.004 / zoom;
+    who.yaw -= dx * by;
+    who.pitch = clamp(who.pitch + dy * by, who === look ? -1.2 : -1.55, 1.2);
     fly = null;
   } else {
     // Two fingers: move over the floor, and apart or together to go nearer or further.
@@ -2074,9 +2513,18 @@ const release = e => {
 canvas.addEventListener('pointerup', release);
 canvas.addEventListener('pointercancel', release);
 canvas.addEventListener('pointerleave', () => { $('tip').hidden = true; if (hovered) { hovered = null; need = true; } });
+canvas.addEventListener('dblclick', e => {
+  const d = ray(e.clientX, e.clientY);
+  if ((mode === 'cam' || mode === 'walk') && d[1] < -0.01 && scene) walkStart([cam.x - d[0] * cam.y / d[1], cam.z - d[2] * cam.y / d[1]]);
+});
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
   takeOver();
+  // One who walks or drives looks closer and stays where they are.
+  if (mode !== 'cam') {
+    zoom = clamp(zoom * Math.exp(-e.deltaY / 500), 1, 6);
+    return void (need = true);
+  }
   // Towards what is under the pointer, by a part of the way there.
   const d = ray(e.clientX, e.clientY), down = d[1] < -0.02 ? cam.y / -d[1] : 200;
   const go = clamp(down, 3, 600) * clamp(-e.deltaY / 600, -0.5, 0.5);
@@ -2105,8 +2553,11 @@ addEventListener('keydown', e => {
   if (k === '/' && onFloor(e)) { e.preventDefault(); return findOpen(); }
   if (k === 'f' && onFloor(e)) return toggleDrive();
   if (k === 'h' && fork.on && onFloor(e)) return forkHonk();
+  if (k === 'i' && onFloor(e)) return panels();
+  if (k === 'Enter' && onFloor(e)) { e.preventDefault(); return enterKey(); }
+  if (k === 'v' && (mode === 'fork' || mode === 'heli') && onFloor(e)) return viewToggle();
   if (k === 'Escape' && find.open) return findClose();
-  if (k === 'Escape' && fork.on) return driveStop();
+  if (k === 'Escape' && (mode === 'fork' || mode === 'heli')) return walkStart();
   const was = takeOver();
   if (k === 'Escape') return was || select(null, null);
   if (!onFloor(e)) return;
@@ -2119,9 +2570,8 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key));
 addEventListener('blur', () => keys.clear());
-function walk(dt, fast) {
-  if (fork.on || !keys.size) return;
-  const has = (...names) => names.some(k => keys.has(k));
+function camMove(dt, fast, has) {
+  if (!keys.size) return;
   // Faster the higher up, so that crossing the floor takes about as long from anywhere.
   const speed = clamp(cam.y * 1.2, 8, 300) * (fast ? 3.5 : 1) * dt;
   const turn = has('ArrowRight') - has('ArrowLeft');
@@ -2361,10 +2811,406 @@ function soundStep(blinkEdge) {
   }
 }
 
-// ---- Forklift: a nimble voxel forklift you can drive across the floor (F).
-// Purely a toy: bumped crates wobble gently and settle straight back; the forks
-// slide under boxes but can never move real CI state.
-const fork = { on: false, x: -2, z: 0, yaw: 0, speed: 0, steer: 0, lift: 0.12, honkT: -9999, hop: 0, hopV: 0 };
+// ---- The supervisor: whoever looks at the floor is somebody on it. When the
+// page opens they stand on the concourse by the pull requests, 1.7 m tall, and
+// walk. A forklift and a helicopter are parked next to them: Enter gets into
+// the one that is near, and out of it again, and it stays where it was left.
+// The camera of the viewpoints, the tour and the search is another thing: it
+// leaves the supervisor where they stand, and Enter goes back to them.
+const EYE = 1.7, REACH = 6;
+const PAINT = [0.93, 0.74, 0.18];   // the yellow of what is no job: the vehicles and their bays
+const HOME = matchMedia('(pointer: coarse)').matches ? 'overview' : 'walk';
+const me = { x: 0, z: 0, h: 0, yaw: 0, pitch: 0, bob: 0, born: false };
+const look = { yaw: 0, pitch: 0 };  // where a driver looks, from straight ahead
+let mode = 'cam', trans = null, zoom = 1, solids = [], park = null, parkScene = null, vbatch = null, hall = null, plan = null;
+const IDENT = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+// The matrix of what stands at (x, y, z), turned by `yaw`, with its nose up by `pitch` and rolled to its right by `roll`.
+function modelMat(x, y, z, yaw, pitch, roll) {
+  const c = Math.cos(yaw), s = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
+  const ry = (vx, vy, vz) => [c * vx - s * vz, vy, s * vx + c * vz];
+  return new Float32Array([...ry(cp, sp, 0), 0, ...ry(-sp * cr, cp * cr, sr), 0, ...ry(sp * sr, -cp * sr, cr), 0, x, y, z, 1]);
+}
+function mulMat(a, b) {
+  const out = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) out[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+  return out;
+}
+const matAt = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
+
+// What one cannot walk or drive through: the racks, the loads and the name
+// boards, which are the things that can be pointed at, and the jobs.
+function solidsBuild() {
+  solids = [];
+  for (const p of scene.picks) if (!p.jump && p.lo[1] < 1.6 && p.hi[1] > 0.5) solids.push([p.lo[0], p.hi[0], p.lo[2], p.hi[2], p.hi[1]]);
+}
+// Where a circle of radius `r` at (x, z) is when it is moved out of all that, for something `tall`.
+function freeOf(x, z, r, tall, self) {
+  const out = (x0, x1, z0, z1) => {
+    const nx = clamp(x, x0, x1), nz = clamp(z, z0, z1), dx = x - nx, dz = z - nz, d2 = dx * dx + dz * dz;
+    if (d2 >= r * r) return;
+    if (d2 > 1e-9) { const d = Math.sqrt(d2); x = nx + dx / d * r; z = nz + dz / d * r; return; }
+    const w = x - x0, e = x1 - x, n = z - z0, s = z1 - z, m = Math.min(w, e, n, s);
+    if (m === w) x = x0 - r; else if (m === e) x = x1 + r; else if (m === n) z = z0 - r; else z = z1 + r;
+  };
+  for (let pass = 0; pass < 2; pass++) {
+    for (const b of solids) out(b[0], b[1], b[2], b[3]);
+    for (const it of items.values()) {
+      // Under a job that stands high on its post there is only the post.
+      const v = it.now, high = v[1] + v[6] > tall, h = (high ? Math.min(0.3, v[3] * 0.5) : v[3]) / 2, d = (high ? Math.min(0.3, v[5] * 0.5) : v[5]) / 2;
+      if (it.kind === 'gone' || (high && (v[6] < 0.05 || v[1] > 0.3))) continue;
+      out(v[0] - h, v[0] + h, v[2] - d, v[2] + d);
+    }
+    if (self !== fork) out(fork.x - 0.9, fork.x + 0.9, fork.z - 0.9, fork.z + 0.9);
+    if (self !== heli && heli.y < tall) out(heli.x - 1.3, heli.x + 1.3, heli.z - 1.3, heli.z + 1.3);
+  }
+  return [x, z];
+}
+// Where the supervisor starts and the vehicles are parked. The supervisor stands
+// between the staged jobs of the two pull requests in the middle and looks
+// east, the way the jobs go: over the concourse to the lanes and the runners.
+// The forklift waits where that aisle opens, the helicopter on its pad next to it.
+function parkBuild() {
+  parkScene = scene;
+  solidsBuild();
+  hallBuild();
+  const x = scene.xStaged, z = scene.P.length % 2 ? ROW / 2 : 0, [sx, sz] = freeOf(x - 7, z, 0.35, EYE + 0.2);
+  park = { spawn: { x: sx, z: sz, yaw: 0 }, fork: { x: x + 9, z: z + 2.6, yaw: 0 }, heli: { x: x + Math.max(8, APRON / 2 + 1), z: z - 12, yaw: 0 },
+    look: { x0: x + 4, x1: x + 11, x2: x + 16, z: z + 7.6, sw: 1.7, dw: 4, h: 4 } };
+  if (fork.home) Object.assign(fork, park.fork);
+  if (heli.home) Object.assign(heli, park.heli);
+  // What it stood on may be gone.
+  else if (heli.y > 0 && mode !== 'heli') heli.landing = true;
+  if (!me.born) Object.assign(me, park.spawn, { pitch: 0, born: true });
+  else if (mode === 'walk') { me.h = 0; [me.x, me.z] = freeOf(me.x, me.z, 0.35, EYE + 0.2); }
+}
+// The lookout of the supervisor: a deck 4 m over the concourse, with stairs up
+// to it from the west. From it one sees over the crates without leaving the
+// floor. `surface` is what one who is `h` high stands on at a place, or null
+// where they cannot go: off the deck or the side of the stairs, where a rail
+// is, or into the stairs from under them. Under the deck one walks through.
+function surface(x, z, h) {
+  const k = park.look, dz = Math.abs(z - k.z);
+  const r = x >= k.x0 && x <= k.x1 && dz <= k.sw / 2 ? (x - k.x0) / (k.x1 - k.x0) * k.h : x > k.x1 && x <= k.x2 && dz <= k.dw / 2 ? k.h : -1;
+  if (r < 0 || r >= h + 2) return h > 0.9 ? null : 0;
+  return Math.abs(r - h) <= 0.9 ? r : null;
+}
+// The one who walks goes to a place, as far as what stands there and the lookout let them.
+function walkTo(x, z) {
+  if (me.h < 0.3) [x, z] = freeOf(x, z, 0.35, EYE + 0.2);
+  for (const [nx, nz] of [[x, z], [x, me.z], [me.x, z]]) {
+    const h = surface(nx, nz, me.h);
+    if (h !== null) return void Object.assign(me, { x: nx, z: nz, h });
+  }
+}
+function lookoutDraw(M, paint) {
+  const k = park.look, steel = C.post, n = 14, run = (k.x1 - k.x0) / n, xm = (k.x1 + k.x2) / 2, long = k.x2 - k.x1;
+  // The stairs: treads, with a cheek and a rail to either side that go up with them.
+  for (let i = 0; i < n; i++) {
+    const x = k.x0 + (i + 0.5) * run, y = (i + 1) * k.h / n;
+    box(M, x, y - 0.05, k.z, run, 0.05, k.sw, steel, -1, 0);
+    for (const s of [-1, 1]) {
+      box(M, x, y - 0.34, k.z + s * (k.sw / 2 + 0.03), run, 0.3, 0.06, steel, -1, 0);
+      box(M, x, y + 0.98, k.z + s * (k.sw / 2 + 0.03), run + 0.02, 0.07, 0.07, paint, -1, 0);
+      if (i % 2 === 0) box(M, x, y, k.z + s * (k.sw / 2 + 0.03), 0.05, 0.98, 0.05, steel, -1, 0);
+    }
+  }
+  // The deck on its four legs, with a rail around it but where the stairs come up.
+  box(M, xm, k.h - 0.14, k.z, long, 0.14, k.dw, steel, -1, 0);
+  for (const sx of [-1, 1]) for (const s of [-1, 1]) box(M, xm + sx * (long / 2 - 0.1), 0, k.z + s * (k.dw / 2 - 0.1), 0.16, k.h - 0.14, 0.16, steel, -1, 0);
+  const side = (k.dw - k.sw) / 2 - 0.06;
+  for (const y of [k.h + 0.5, k.h + 1.02]) {
+    const color = y > k.h + 1 ? paint : steel, t = y > k.h + 1 ? 0.07 : 0.04;
+    for (const s of [-1, 1]) {
+      box(M, xm, y, k.z + s * (k.dw / 2 - 0.035), long, t, t, color, -1, 0);
+      box(M, k.x1 + 0.035, y, k.z + s * (k.dw / 2 - side / 2), t, t, side, color, -1, 0);
+    }
+    box(M, k.x2 - 0.035, y, k.z, t, t, k.dw, color, -1, 0);
+  }
+  for (let x = k.x1; x <= k.x2 + 0.01; x += long / 4) for (const s of [-1, 1]) box(M, clamp(x, k.x1 + 0.035, k.x2 - 0.035), k.h, k.z + s * (k.dw / 2 - 0.035), 0.05, 1.02, 0.05, steel, -1, 0);
+  for (const s of [-1, 0, 1]) box(M, k.x2 - 0.035, k.h, k.z + s * k.dw / 4, 0.05, 1.02, 0.05, steel, -1, 0);
+  box(M, xm, 0.004, k.z, long, 0.006, k.dw, C.floor, -1, 4);
+}
+// What the one who walks or drives looks at, when the mouse is not used to point:
+// the tip is then for what is in the middle of the view and near, with a dot there.
+let mouseAt = 0, gazeAt = 0, gazing = false, gazed = null;
+function gaze(now) {
+  const el = $('aim'), on = (mode === 'walk' || mode === 'fork' && fork.view === 'cab') && !trans && !tour && !ride && !pointers.size && now - mouseAt > 1500;
+  if (el.hidden === on) el.hidden = !on;
+  if (!on) {
+    if (gazing) { gazing = false; gazed = null; $('tip').hidden = true; if (hovered) { hovered = null; need = true; } }
+    return;
+  }
+  if (now - gazeAt < 150) return;
+  const r = canvas.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, target = pick(cx, cy, 30), tipEl = $('tip');
+  const again = target === gazed && gazing && now - gazeAt < 1000;
+  gazing = true;
+  if (again) return;
+  gazeAt = now; gazed = target;
+  if (target !== hovered) need = true;
+  hovered = target;
+  tipEl.hidden = !target;
+  if (!target) return;
+  fill(tipEl, describe(target), false);
+  tipEl.style.left = clamp(cx + 16, 4, innerWidth - tipEl.offsetWidth - 4) + 'px';
+  tipEl.style.top = clamp(cy + 16, 4, innerHeight - tipEl.offsetHeight - 4) + 'px';
+}
+// The hall over the floor: columns around it that carry girders, with a lamp
+// hanging every 24 m. It is pale, as it says nothing about a job. It has no
+// walls, so that the lorries and trains can leave, and it is only drawn for
+// one who is under its roof: from above it would lie over the floor.
+const ROOF = 30;
+function hallBuild() {
+  const L = [], grid = 24, steel = C.post.map((c, i) => (c + C.sky[i]) / 2), lamp = [1, 0.96, 0.84];
+  let x0 = scene.xStaged - 20, x1 = scene.xDone + 20;
+  for (const p of scene.picks) { x0 = Math.min(x0, p.lo[0] - 14); x1 = Math.max(x1, p.hi[0] + 14); }
+  const nx = Math.ceil((x1 - x0) / grid), nz = Math.ceil((2 * scene.half + 44) / grid), z0 = -nz * grid / 2;
+  x0 = (x0 + x1) / 2 - nx * grid / 2;
+  const wide = nx * grid, deep = nz * grid, xm = x0 + wide / 2;
+  for (let k = 0; k <= nz; k++) {
+    const z = z0 + k * grid;
+    // A girder from west to east.
+    box(L, xm, ROOF, z, wide, 0.7, 0.4, steel, -1, 0);
+    for (const x of [x0, x0 + wide]) box(L, x, 0, z, 0.9, ROOF, 0.9, steel, -1, 0);
+    for (let i = 0; i < nx; i++) {
+      box(L, x0 + (i + 0.5) * grid, ROOF - 2.2, z, 0.06, 2.2, 0.06, steel, -1, 0);
+      box(L, x0 + (i + 0.5) * grid, ROOF - 2.5, z, 1.1, 0.3, 1.1, lamp, -1, 6);
+    }
+  }
+  for (let i = 0; i <= nx; i++) {
+    const x = x0 + i * grid;
+    if (i % 2 === 0) box(L, x, ROOF + 0.7, z0 + deep / 2, 0.3, 0.3, deep, steel, -1, 0);
+    for (const z of [z0, z0 + deep]) box(L, x, 0, z, 0.9, ROOF, 0.9, steel, -1, 0);
+  }
+  if (!hall) hall = batch(cubeMesh(), gl.TRIANGLES);
+  // And what hangs from it.
+  for (const v of scene.hung) L.push(v);
+  hall.set(L, gl.STATIC_DRAW);
+  plan = { x0, z0, wide, deep, at: 0, last: '' };
+}
+// The plan of the floor in the corner, for one who is on it and cannot see over
+// the crates: east is up, as one looks when the page opens. Every job is a dot
+// of its color where it stands, so a queue or a full row of bays shows from
+// anywhere, and the arrow is where one is and looks. It is drawn again when
+// something on it has moved, at most ten times a second.
+function planDraw(now) {
+  const el = $('map'), show = mode !== 'cam' && !tour && !ride;
+  if (el.hidden === show) el.hidden = !show;
+  if (!show || !plan || now - plan.at < 100) return;
+  const v = mode === 'fork' ? fork : mode === 'heli' ? heli : me, yaw = mode === 'walk' ? me.yaw : v.yaw + look.yaw;
+  const state = [scene.total.newest, items.size, T.sky, v.x.toFixed(0), v.z.toFixed(0), yaw.toFixed(1), fork.x.toFixed(0), fork.z.toFixed(0), heli.x.toFixed(0), heli.z.toFixed(0), Math.floor(now / 1000)].join();
+  if (state === plan.last) return;
+  Object.assign(plan, { at: now, last: state });
+  const ratio = devicePixelRatio || 1, W = el.clientWidth || 300, H = Math.round(W * clamp(plan.wide / plan.deep, 0.35, 1.2)), c = el.getContext('2d');
+  if (el.width !== W * ratio || el.height !== H * ratio) { el.width = W * ratio; el.height = H * ratio; }
+  c.setTransform(ratio, 0, 0, ratio, 0, 0);
+  c.clearRect(0, 0, W, H);
+  const css = color => 'rgb(' + color.map(k => Math.round(Math.min(1, k) * 255)) + ')', k = Math.min(W / plan.deep, H / plan.wide);
+  const px = z => W / 2 + (z - plan.z0 - plan.deep / 2) * k, py = x => H / 2 - (x - plan.x0 - plan.wide / 2) * k;
+  const rect = (x0, x1, z0, z1, color, least) => {
+    c.fillStyle = css(color);
+    const w = Math.max(least || 1, (z1 - z0) * k), h = Math.max(least || 1, (x1 - x0) * k);
+    c.fillRect(px((z0 + z1) / 2) - w / 2, py((x0 + x1) / 2) - h / 2, w, h);
+  };
+  for (const q of scene.pools) if (q.bays) rect(0, q.cols * BAY, q.z0, q.z0 + q.wz, C.pad);
+  for (const p of scene.picks) if (p.pi >= 0 && !p.jump && p.hi[1] > 1.5 && p.hi[1] - p.lo[1] > 1) rect(p.lo[0], p.hi[0], p.lo[2], p.hi[2], C.staged);
+  for (const it of items.values()) {
+    const t = it.now, s = Math.max(t[3], it.kind === 'run' ? BAY * 0.8 : 1.2) / 2;
+    rect(t[0] - s, t[0] + s, t[2] - s, t[2] + s, it.color, 1.5);
+  }
+  for (const t of [fork, heli]) if (t !== v) rect(t.x - 2, t.x + 2, t.z - 2, t.z + 2, PAINT, 4);
+  // Whoever looks, as an arrow that points where they look.
+  c.save();
+  c.translate(px(v.z), py(v.x));
+  c.rotate(yaw);
+  c.beginPath(); c.moveTo(0, -8); c.lineTo(5.5, 6); c.lineTo(0, 3); c.lineTo(-5.5, 6); c.closePath();
+  c.fillStyle = css(PAINT); c.strokeStyle = T.ink; c.lineWidth = 1.5; c.lineJoin = 'round';
+  c.fill(); c.stroke();
+  c.restore();
+}
+// A click on the plan: the supervisor goes there on foot.
+function planClick(e) {
+  if (!plan || (mode !== 'walk' && mode !== 'cam')) return;
+  const el = $('map'), k = Math.min(el.clientWidth / plan.deep, el.clientHeight / plan.wide);
+  walkStart([plan.x0 + plan.wide / 2 - (e.offsetY - el.clientHeight / 2) / k, plan.z0 + plan.deep / 2 + (e.offsetX - el.clientWidth / 2) / k]);
+  trans = null;
+}
+// The painted bay of the forklift and the pad of the helicopter, and the shadows of the two.
+function padsDraw(M) {
+  if (!park) return;
+  const paint = PAINT.map(c => c * (night || darkQuery.matches ? 0.62 : 0.95)), line = (x, z, sx, sz) => box(M, x, 0.006, z, sx, 0.012, sz, paint, -1, 0);
+  const f = park.fork, h = park.heli;
+  for (const s of [-1, 1]) { line(f.x, f.z + s * 1.5, 4.6, 0.14); line(f.x + s * 2.3, f.z, 0.14, 3.14); }
+  for (const s of [-1, 1]) { line(h.x, h.z + s * 5.5, 11.14, 0.14); line(h.x + s * 5.5, h.z, 0.14, 11); line(h.x, h.z + s * 1.4, 4.4, 0.6); }
+  line(h.x, h.z, 0.6, 2.2);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(M, h.x + sx * 5.5, 0, h.z + sz * 5.5, 0.3, 0.28, 0.3, paint, -1, 6);
+  lookoutDraw(M, paint);
+  box(M, fork.x, 0.032, fork.z, 2.2, 0.004, 2.2, C.floor, -1, 4);
+  if (heli.y < 30) { const s = 5 * (1 - heli.y / 40); box(M, heli.x, 0.005, heli.z, s, 0.006, s, C.floor, -1, 4); }
+}
+
+// Sets how one gets around, and what the page says about it.
+const HELP = {
+  cam: 'Drag to look · W A S D to move · scroll to zoom · click a box · Enter to walk · ? for all keys',
+  walk: 'W A S D to walk · Shift to run · drag to look · scroll for a closer look · Enter gets into a vehicle · ? for all keys',
+  fork: 'W S to drive · A D to steer · Q E for the forks · H honks · V changes the view · Enter gets out',
+  heli: 'W S to fly on or back · A D to turn · E Q up and down · Shift for speed · V changes the view · Enter lands and gets out',
+};
+function modeSet(m) {
+  mode = m;
+  fork.on = m === 'fork';
+  zoom = 1;
+  if (m !== 'cam') {
+    fly = null;
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  }
+  if (!matchMedia('(pointer: coarse)').matches) $('help').textContent = HELP[m];
+  $('drive').classList.toggle('on', m === 'fork');
+  $('flyb').classList.toggle('on', m === 'heli');
+  $('prompt').hidden = true;
+  view();
+  need = true;
+}
+// Out of the vehicle one is in, if any: the supervisor then stands at its left.
+function leave() {
+  const v = mode === 'fork' ? fork : mode === 'heli' ? heli : null;
+  if (!v) return;
+  const d = v === fork ? 1.6 : 2.4;
+  [me.x, me.z] = freeOf(v.x + Math.sin(v.yaw) * d, v.z - Math.cos(v.yaw) * d, 0.35, EYE + 0.2);
+  me.h = 0;
+  Object.assign(me, { yaw: v.yaw + look.yaw * (v.view === 'cab'), pitch: 0 });
+  if (v === fork) fork.speed = fork.hop = fork.hopV = 0;
+}
+// The camera is on its own from here: for a viewpoint, the tour, a ride or the search.
+function toCam() {
+  if (mode === 'cam') return;
+  leave();
+  trans = null;
+  modeSet('cam');
+}
+function walkStart(at) {
+  if (!scene) return;
+  takeOver();
+  if (mode === 'heli' && heli.y - heliGround() > 0.3) { heli.landing = true; return; }
+  leave();
+  if (at) { me.h = 0; [me.x, me.z] = freeOf(at[0], at[1], 0.35, EYE + 0.2); }
+  trans = { from: { ...cam }, t: 0, dur: 0.7 };
+  modeSet('walk');
+}
+function getIn(what) {
+  if (!scene) return;
+  takeOver();
+  if (mode === what) return;
+  leave();
+  const v = what === 'fork' ? fork : heli;
+  v.home = false;
+  look.yaw = look.pitch = 0;
+  trans = { from: { ...cam }, t: 0, dur: 0.6 };
+  modeSet(what);
+}
+// The vehicles as things that can be pointed at.
+function vehiclePicks() {
+  const out = [], p = { name: 'Not a job' };
+  if (mode !== 'fork') out.push({ lo: [fork.x - 1, 0, fork.z - 1], hi: [fork.x + 1, 2.2, fork.z + 1],
+    info: { p, title: 'The forklift', lines: ['Walk up to it and press Enter to drive it, or press F'] } });
+  if (mode !== 'heli') out.push({ lo: [heli.x - 1.6, heli.y, heli.z - 1.6], hi: [heli.x + 1.6, heli.y + 2.8, heli.z + 1.6],
+    info: { p, title: 'The helicopter', lines: ['Walk up to it and press Enter to fly it'] } });
+  return out;
+}
+function nearVehicle() {
+  if (me.h > 0.9) return null;
+  const df = Math.hypot(fork.x - me.x, fork.z - me.z), dh = heli.y < 1 ? Math.hypot(heli.x - me.x, heli.z - me.z) : Infinity;
+  return Math.min(df, dh) > REACH ? null : df <= dh ? 'fork' : 'heli';
+}
+function enterKey() {
+  if (mode === 'fork' || mode === 'heli' || mode === 'cam') return walkStart();
+  const v = nearVehicle();
+  if (v) getIn(v);
+}
+function viewToggle() {
+  const v = mode === 'fork' ? fork : heli;
+  v.view = v.view === 'cab' ? 'chase' : 'cab';
+  look.yaw = look.pitch = 0;
+  trans = { from: { ...cam }, t: 0, dur: 0.4 };
+  need = true;
+}
+function toggleDrive() { mode === 'fork' ? walkStart() : getIn('fork'); }
+function toggleFly() { mode === 'heli' ? walkStart() : getIn('heli'); }
+
+function walkStep(dt, fast, has) {
+  const turn = has('ArrowRight') - has('ArrowLeft'), f = has('w', 'ArrowUp') - has('s', 'ArrowDown'), s = has('d') - has('a');
+  if (turn) { me.yaw += turn * 1.9 * dt; need = true; }
+  if (!f && !s) return;
+  const go = (fast ? 13 : 5.5) * dt / Math.hypot(f, s), c = Math.cos(me.yaw), sn = Math.sin(me.yaw);
+  const x = clamp(me.x + (c * f - sn * s) * go, scene.xStaged - 90, scene.xDone + 140), z = clamp(me.z + (sn * f + c * s) * go, -scene.half - 70, scene.half + 70);
+  walkTo(x, z);
+  const was = me.bob;
+  me.bob += dt * (fast ? 14 : 9.5);
+  // A step is heard when a foot comes down.
+  if (snd.on && snd.ac && Math.floor(me.bob / Math.PI) !== Math.floor(was / Math.PI)) soundNoise(snd.master, 150, 1.1, snd.ac.currentTime, 0.07, 0.05);
+  need = true;
+}
+// Where the camera is to be for the one who walks, drives or flies, and gets it there.
+function poseStep(dt) {
+  if (mode === 'cam') return;
+  let want, follow = false;
+  if (mode === 'walk') {
+    want = { x: me.x, y: me.h + EYE + (still.matches ? 0 : Math.abs(Math.sin(me.bob)) * 0.025), z: me.z, yaw: me.yaw, pitch: me.pitch };
+  } else {
+    const v = mode === 'fork' ? fork : heli, a = v.yaw + look.yaw;
+    if (v.view === 'cab') {
+      const seat = v === fork ? matAt(forkMat(), -0.32, 1.6, 0) : matAt(heliMat(), 1.5, 1.62, 0);
+      want = { x: seat[0], y: seat[1], z: seat[2], yaw: a, pitch: look.pitch + (v === heli ? heli.pitch * 0.5 - 0.1 - Math.min(0.5, heli.y / 100) : 0) };
+    } else {
+      // From behind: the forklift from close by, the helicopter from further and from higher the higher it flies, to see the floor under it.
+      const y = v === fork ? 0 : heli.y, high = Math.min(y, 80), back = v === fork ? 6.4 : 12, up = v === fork ? 3.3 : 4.5 + high * 0.22, ahead = v === fork ? 2.8 : 6 + high * 0.4;
+      const b = a - (v === heli ? 0.22 : 0);
+      want = lookFrom([v.x - Math.cos(b) * back, Math.max(0.6, y + up + look.pitch * back * 0.6), v.z - Math.sin(b) * back],
+        [v.x + Math.cos(v.yaw) * ahead, v === fork ? 1.05 : y + 1.5 - high * 0.16, v.z + Math.sin(v.yaw) * ahead]);
+      follow = !trans;
+      // The view from behind swings back by itself while it moves.
+      if (!pointers.size && Math.abs(v === fork ? fork.speed : heli.vf) > 1) { look.yaw *= Math.exp(-dt * 1.5); look.pitch *= Math.exp(-dt * 1.5); }
+    }
+  }
+  const turn = Math.atan2(Math.sin(want.yaw - cam.yaw), Math.cos(want.yaw - cam.yaw));
+  if (trans && !still.matches) {
+    trans.t = Math.min(1, trans.t + dt / trans.dur);
+    const k = ease(trans.t), from = trans.from, t2 = Math.atan2(Math.sin(want.yaw - from.yaw), Math.cos(want.yaw - from.yaw));
+    for (const key of ['x', 'y', 'z', 'pitch']) cam[key] = from[key] + (want[key] - from[key]) * k;
+    cam.yaw = from.yaw + t2 * k;
+    if (trans.t === 1) trans = null;
+    need = true;
+  } else if (follow && !still.matches) {
+    const a = 1 - Math.exp(-8.5 * dt);
+    if (Math.abs(want.x - cam.x) + Math.abs(want.y - cam.y) + Math.abs(want.z - cam.z) + Math.abs(turn) + Math.abs(want.pitch - cam.pitch) > 0.004) {
+      for (const key of ['x', 'y', 'z', 'pitch']) cam[key] += (want[key] - cam[key]) * a;
+      cam.yaw += turn * a;
+      need = true;
+    }
+  } else {
+    trans = null;
+    if (want.x !== cam.x || want.y !== cam.y || want.z !== cam.z || turn || want.pitch !== cam.pitch) need = true;
+    Object.assign(cam, want);
+  }
+}
+function playerStep(dt, fast, now) {
+  if (scene !== parkScene) parkBuild();
+  const has = (...names) => names.some(k => keys.has(k));
+  if (mode === 'cam') camMove(dt, fast, has);
+  else if (mode === 'walk' && !tour && !ride) walkStep(dt, fast, has);
+  forkStep(dt, fast, now, has);
+  heliStep(dt, fast, now, has);
+  poseStep(dt);
+  planDraw(now);
+  gaze(now);
+  const near = mode === 'walk' && nearVehicle(), el = $('prompt');
+  if (el.hidden !== !near) el.hidden = !near;
+  if (near && el.dataset.what !== near) { el.dataset.what = near; el.lastChild.textContent = near === 'fork' ? ' drive the forklift' : ' fly the helicopter'; }
+}
+
+// ---- Forklift: a forklift to drive across the floor. Purely a toy: a crate it
+// bumps into wobbles and settles straight back, and its forks slide under a
+// box but can never move one, as only a reading moves a job.
+const fork = { on: false, home: true, view: 'cab', x: -2, z: 0, yaw: 0, speed: 0, steer: 0, lift: 0.14, honkT: -9999, hop: 0, hopV: 0 };
 let wobActive = false;
 function wobPos(it, now) {
   if (!it.wob) return it.now;
@@ -2375,67 +3221,38 @@ function wobPos(it, now) {
   const v = it.now;
   return [v[0] + it.wob.dx * s, v[1], v[2] + it.wob.dz * s, v[3], v[4], v[5], v[6]];
 }
-function driveStart() {
-  if (!scene) return;
-  takeOver();
-  fly = null;
-  fork.on = true;
-  fork.x = clamp(cam.x, (scene.xStaged || -40) - 20, (scene.xDone || 60) + 30);
-  fork.z = clamp(cam.z, -(scene.half || 40), scene.half || 40);
-  if (cam.y > 18) {
-    const lastPool = scene.pools && scene.pools[scene.pools.length - 1];
-    fork.x = -LANE / 2;
-    fork.z = lastPool ? lastPool.z0 + lastPool.wz + 2.2 : 14;
-    fork.yaw = -Math.PI / 2;
-  } else {
-    fork.yaw = cam.yaw;
-  }
-  fork.speed = 0; fork.steer = 0; fork.lift = 0.14; fork.startT = performance.now(); fork.hintOn = true;
-  const btn = $('drive');
-  if (btn) btn.classList.add('on');
-  caption('Driving forklift', 'W S drive · A D steer · Q E forks · H honk · F exit', '');
-  need = true;
-}
-function driveStop() {
-  if (!fork.on) return;
-  fork.on = false; fork.speed = 0; fork.hintOn = false;
-  const btn = $('drive');
-  if (btn) btn.classList.remove('on');
-  caption();
-  need = true;
-}
-function toggleDrive() { fork.on ? driveStop() : driveStart(); }
 function forkHonk() {
   fork.honkT = performance.now();
   soundHorn(fork.x, fork.z, false);
-  if (typeof catStartle === 'function' && catStartle(fork.x, fork.z)) soundMeow(cat.x, cat.z);
+  if (catStartle(fork.x, fork.z)) soundMeow(cat.x, cat.z);
   need = true;
 }
-function forkStep(dt, fast, now) {
+const forkMat = () => modelMat(fork.x, fork.hop, fork.z, fork.yaw, 0, clamp(fork.steer * fork.speed * 0.008, -0.1, 0.1));
+function forkStep(dt, fast, now, has) {
   if (wobActive) { wobActive = false; need = true; }
-  if (!fork.on) return;
-  if (fork.hintOn && now - fork.startT > 3500) { fork.hintOn = false; caption(); }
-  const has = (...names) => names.some(k => keys.has(k));
-  const accel = (has('w', 'ArrowUp') ? 1 : 0) - (has('s', 'ArrowDown') ? 1 : 0);
-  const turn = (has('d', 'ArrowRight') ? 1 : 0) - (has('a', 'ArrowLeft') ? 1 : 0);
-  const liftDir = (has('e', ' ') ? 1 : 0) - (has('q') ? 1 : 0);
+  if (mode !== 'fork') return;
+  const accel = has('w', 'ArrowUp') - has('s', 'ArrowDown'), turn = has('d', 'ArrowRight') - has('a', 'ArrowLeft'), liftDir = has('e', ' ') - has('q');
   const maxV = fast ? 22 : 12;
   if (accel) fork.speed = clamp(fork.speed + accel * (fast ? 34 : 22) * dt, -maxV * 0.55, maxV);
   else fork.speed *= Math.exp(-5.5 * dt);
   if (Math.abs(fork.speed) < 0.05 && !accel) fork.speed = 0;
   const dir = fork.speed >= -0.2 ? 1 : -1;
-  const turnRate = (Math.abs(fork.speed) > 0.3 ? 1.95 : 1.1) * dir;
-  fork.yaw += turn * turnRate * dt;
+  fork.yaw += turn * (Math.abs(fork.speed) > 0.3 ? 1.95 : 1.1) * dir * dt;
   fork.steer += (turn - fork.steer) * Math.min(1, dt * 10);
   const cos = Math.cos(fork.yaw), sin = Math.sin(fork.yaw);
-  fork.x += cos * fork.speed * dt;
-  fork.z += sin * fork.speed * dt;
-  // Suspension hop when crossing the 0.32 m conveyor belts on the east apron.
+  const nx = clamp(fork.x + cos * fork.speed * dt, scene.xStaged - 90, scene.xDone + 140), nz = clamp(fork.z + sin * fork.speed * dt, -scene.half - 70, scene.half + 70);
+  const ox = fork.x, oz = fork.z, k = park.look;
+  [fork.x, fork.z] = freeOf(nx, nz, 0.8, 2.2, fork);
+  // Nor into the stairs of the lookout, or the legs under its deck.
+  if (fork.x > k.x0 - 0.9 && fork.x < k.x2 + 0.9 && Math.abs(fork.z - k.z) < k.dw / 2 + 0.9) [fork.x, fork.z] = [ox, oz];
+  // It stands against something.
+  if (Math.hypot(fork.x - nx, fork.z - nz) > 1e-4) fork.speed *= Math.exp(-6 * dt);
+  // A hop when crossing one of the belts, which are 0.32 m high.
   if (fork.hop > 0 || fork.hopV > 0) {
     fork.hop += fork.hopV * dt;
     fork.hopV -= 18 * dt;
     if (fork.hop <= 0) { fork.hop = 0; fork.hopV = 0; }
-  } else if (Math.abs(fork.speed) > 1.2 && !still.matches && scene) {
+  } else if (Math.abs(fork.speed) > 1.2 && !still.matches) {
     const trunk = scene.xDone - APRON + 5;
     const hitBelt = Math.abs(fork.x - trunk) < 0.75
       || (fork.x > trunk - 0.5 && fork.x < scene.xDone + 20 && scene.P.some(p => p.beltZ !== undefined && Math.abs(fork.z - p.beltZ) < 0.65))
@@ -2453,7 +3270,7 @@ function forkStep(dt, fast, now) {
       s: 0.18, life: 0.55, t0: now, col: C.post, g: 0.4, kind: 0 });
   }
   fork.lift = clamp(fork.lift + liftDir * 1.9 * dt, 0.08, 2.35);
-  // Gentle bump wobble against grounded crates (and stubborn shudder if trying to lift one).
+  // A crate on the floor that the forks touch wobbles, and more so when they try to lift it.
   const tipX = fork.x + cos * 1.35, tipZ = fork.z + sin * 1.35;
   if (Math.abs(fork.speed) > 0.4 || liftDir > 0) {
     for (const it of items.values()) {
@@ -2470,53 +3287,152 @@ function forkStep(dt, fast, now) {
       }
     }
   }
-  // Third-person chase camera behind the forklift; rests when parked and settled.
-  const tx = fork.x - cos * 6.4, ty = 3.3, tz = fork.z - sin * 6.4;
-  const want = lookFrom([tx, ty, tz], [fork.x + cos * 2.8, 1.05, fork.z + sin * 2.8]);
-  const a = still.matches ? 1 : 1 - Math.exp(-8.5 * dt);
-  const dyaw = Math.atan2(Math.sin(want.yaw - cam.yaw), Math.cos(want.yaw - cam.yaw));
-  const err = Math.abs(want.x - cam.x) + Math.abs(want.y - cam.y) + Math.abs(want.z - cam.z) + Math.abs(dyaw) + Math.abs(want.pitch - cam.pitch);
-  if (err > 0.005 || accel || turn || liftDir || fork.speed || fork.hop || fork.hopV || now - fork.honkT < 350) {
-    cam.x += (want.x - cam.x) * a;
-    cam.y += (want.y - cam.y) * a;
-    cam.z += (want.z - cam.z) * a;
-    cam.yaw += dyaw * a;
-    cam.pitch += (want.pitch - cam.pitch) * a;
-    need = true;
+  if (accel || turn || liftDir || fork.speed || fork.hop || now - fork.honkT < 350) need = true;
+}
+// The boxes of the forklift, from where it stands, with +x to its front.
+function forkParts(L, now) {
+  const b = (x, y, z, sx, sy, sz, color, kind) => box(L, x, y, z, sx, sy, sz, color, -1, kind || 0);
+  for (const x of [-0.55, 0.52]) for (const z of [-0.54, 0.54]) b(x, 0, z, 0.36, 0.36, 0.2, C.wire);
+  b(-0.05, 0.22, 0, 1.52, 0.46, 1.04, PAINT);
+  b(-0.8, 0.3, 0, 0.42, 0.7, 1.04, C.wire);
+  b(-0.12, 0.68, 0, 0.44, 0.22, 0.48, C.wire);
+  b(0.3, 1.18, 0, 0.06, 0.05, 0.4, C.wire);
+  for (const x of [-0.62, 0.2]) for (const z of [-0.5, 0.5]) b(x, 0.68, z, 0.05, 1.38, 0.05, C.wire);
+  b(0.52, 0.68, 0, 0.3, 0.5, 1.04, PAINT);
+  b(-0.08, 2.04, 0, 1.2, 0.08, 1.04, PAINT);
+  b(-0.56, 2.12, 0, 0.18, 0.16, 0.18, PAINT, mode === 'fork' && Math.abs(fork.speed) > 0.3 ? 2 : 6);
+  const head = now - fork.honkT < 280 ? [1.2, 1.15, 0.95] : [1.0, 0.96, 0.84];
+  for (const z of [-0.36, 0.36]) b(0.76, 0.64, z, 0.16, 0.16, 0.16, mode === 'fork' ? head : C.post, mode === 'fork' ? 6 : 0);
+  const mastH = Math.max(2.35, fork.lift + 0.85);
+  for (const z of [-0.44, 0.44]) b(0.9, 0.18, z, 0.06, mastH, 0.06, C.wire);
+  b(0.92, fork.lift + 0.06, 0, 0.1, 0.32, 0.94, C.wire);
+  for (const z of [-0.3, 0.3]) b(1.5, fork.lift, z, 1.14, 0.07, 0.16, C.post);
+  // The driver, who is only seen from behind.
+  if (mode === 'fork' && fork.view !== 'cab') {
+    b(-0.12, 0.9, 0, 0.26, 0.5, 0.4, PAINT);
+    b(-0.1, 1.42, 0, 0.2, 0.22, 0.2, [0.78, 0.64, 0.52]);
+    b(-0.08, 1.62, 0, 0.28, 0.1, 0.26, [0.95, 0.95, 0.92]);
   }
 }
-function forkDraw(M, now) {
-  if (!fork.on) return;
-  const cos = Math.cos(fork.yaw), sin = Math.sin(fork.yaw);
-  const tilt = clamp(fork.steer * fork.speed * 0.014, -0.18, 0.18);
-  const put = (lx, ly, lz, sx, sy, sz, col, kind = 0) => {
-    const lzRoll = lz + tilt * ly * 0.55;
-    box(M, fork.x + cos * lx - sin * lzRoll, ly + fork.hop, fork.z + sin * lx + cos * lzRoll, sx, sy, sz, col, -1, kind);
-  };
-  // Ground contact shadow + 4 wheels.
-  box(M, fork.x, 0.005, fork.z, 2.2, 0.006, 2.2, C.floor, -1, 4);
-  for (const lx of [-0.55, 0.52]) for (const lz of [-0.54, 0.54]) put(lx, 0.0, lz, 0.34, 0.36, 0.34, C.wire);
-  // Compact chassis + rear counterweight (neutral warehouse steel + warm lights).
-  for (const lx of [-0.55, 0.0, 0.45]) for (const lz of [-0.28, 0.28]) put(lx, 0.24, lz, 0.52, 0.44, 0.52, C.post);
-  for (const lz of [-0.28, 0.28]) put(-0.78, 0.34, lz, 0.44, 0.62, 0.52, C.wire);
-  // Seat & steering column.
-  put(-0.12, 0.68, 0, 0.44, 0.22, 0.48, C.wire);
-  put(0.32, 0.68, 0, 0.16, 0.46, 0.16, C.wire);
-  // Overhead safety roll-cage + roof canopy + subtle roof lamp.
-  for (const lx of [-0.62, 0.46]) for (const lz of [-0.46, 0.46]) put(lx, 0.68, lz, 0.09, 1.38, 0.09, C.wire);
-  for (const lx of [-0.34, 0.18]) for (const lz of [-0.25, 0.25]) put(lx, 2.04, lz, 0.54, 0.08, 0.52, C.post);
-  const flash = now - fork.honkT < 280;
-  put(-0.56, 2.12, 0, 0.18, 0.16, 0.18, C.slow, 6);
-  // Twin warm headlights at the front corners.
-  const head = flash ? [1.2, 1.15, 0.95] : [1.0, 0.96, 0.84];
-  for (const lz of [-0.36, 0.36]) put(0.76, 0.64, lz, 0.16, 0.16, 0.16, head, 6);
-  // Twin mast rails + rising carriage + articulated twin forks (built from aligned segments).
-  const mastH = Math.max(2.35, fork.lift + 0.85);
-  for (const lz of [-0.34, 0.34]) put(0.84, 0.18, lz, 0.12, mastH, 0.12, C.wire);
-  put(0.86, fork.lift + 0.06, 0, 0.14, 0.32, 0.78, C.wire);
-  for (const lz of [-0.26, 0.26]) for (let s = 0; s < 5; s++) {
-    put(1.02 + s * 0.22, fork.lift, lz, 0.24, 0.07, 0.16, C.post);
+
+// ---- Helicopter: to see the floor from above, and to get across it fast.
+// It is as much a toy as the forklift. It can be set down on anything that
+// stands on the floor, and one who gets out mid-air is first landed.
+const heli = { home: true, view: 'chase', x: 0, y: 0, z: 0, yaw: 0, vf: 0, vy: 0, rpm: 0, spin: 0, pitch: 0, roll: 0, landing: false };
+const heliMat = () => modelMat(heli.x, heli.y, heli.z, heli.yaw, heli.pitch, heli.roll);
+// How high what stands under the helicopter is.
+function heliGround() {
+  const x = heli.x, z = heli.z, r = 1.2;
+  let h = 0;
+  for (const b of solids) if (x > b[0] - r && x < b[1] + r && z > b[2] - r && z < b[3] + r) h = Math.max(h, b[4]);
+  for (const it of items.values()) {
+    const v = it.now, e = v[3] / 2 + r;
+    if (it.kind !== 'gone' && Math.abs(v[0] - x) < e && Math.abs(v[2] - z) < e) h = Math.max(h, v[1] + v[6] + Math.max(v[4], it.cage || 0));
   }
+  if (Math.abs(fork.x - x) < r + 0.8 && Math.abs(fork.z - z) < r + 0.8) h = Math.max(h, 2.2);
+  return h;
+}
+function heliStep(dt, fast, now, has) {
+  if (mode !== 'heli' && !heli.rpm && !heli.landing) return;
+  const flown = mode === 'heli' && !heli.landing, ground = heli.y < 30 ? heliGround() : 0, air = heli.y > ground + 0.02;
+  const f = flown ? has('w', 'ArrowUp') - has('s', 'ArrowDown') : 0, turn = flown ? has('d', 'ArrowRight') - has('a', 'ArrowLeft') : 0;
+  // Left alone in the air, it comes down by itself.
+  if (mode !== 'heli' && air) heli.landing = true;
+  const up = heli.landing ? -0.8 : flown ? has('e', ' ') - has('q') : 0, spin = mode === 'heli' || air ? 1 : 0;
+  heli.rpm = clamp(heli.rpm + clamp(spin - heli.rpm, -dt / 4, dt / 1.1), 0, 1);
+  if (!still.matches) heli.spin += heli.rpm * 24 * dt;
+  const lift = heli.rpm > 0.8, ease1 = rate => 1 - Math.exp(-rate * dt);
+  heli.vf += ((air ? f * (fast ? 60 : 26) * (f < 0 ? 0.4 : 1) : 0) - heli.vf) * ease1(air ? 1.2 : 6);
+  heli.vy += ((lift || up < 0 ? up * (fast ? 20 : 9) : 0) - heli.vy) * ease1(2.6);
+  if (air || lift) heli.yaw += turn * 1.2 * dt;
+  heli.x = clamp(heli.x + Math.cos(heli.yaw) * heli.vf * dt, scene.xStaged - 400, scene.xDone + 400);
+  heli.z = clamp(heli.z + Math.sin(heli.yaw) * heli.vf * dt, -scene.half - 400, scene.half + 400);
+  heli.y = Math.min(500, heli.y + heli.vy * dt);
+  if (heli.y <= ground) {
+    // Down, or over something that is higher than it flies.
+    heli.y = Math.min(ground, heli.y + Math.max(0.02, (ground - heli.y) * ease1(10)));
+    if (heli.vy < 0) heli.vy = 0;
+    if (heli.landing && heli.y === ground) {
+      heli.landing = false;
+      if (mode === 'heli') walkStart();
+    }
+  }
+  heli.pitch += ((air ? -heli.vf / 60 * 0.4 : 0) - heli.pitch) * ease1(3);
+  heli.roll += ((air ? turn * 0.3 * clamp(Math.abs(heli.vf) / 20, 0.25, 1) : 0) - heli.roll) * ease1(3);
+  // The dust that its rotor raises from the floor.
+  if (heli.rpm > 0.5 && heli.y < 9 && !still.matches && Math.random() < dt * 30) {
+    const a = Math.random() * 6.283, r = 2.5 + Math.random() * 3;
+    sparks.push({ x: heli.x + Math.cos(a) * r, y: 0.06, z: heli.z + Math.sin(a) * r, vx: Math.cos(a) * 5, vy: 0.6 + Math.random(), vz: Math.sin(a) * 5,
+      s: 0.2, life: 0.7, t0: now, col: C.post, g: 1.2, kind: 0 });
+  }
+  if (snd.on && snd.ac && heli.rpm > 0.05 && Math.floor(heli.spin / Math.PI) !== heli.beat) {
+    heli.beat = Math.floor(heli.spin / Math.PI);
+    soundNoise(mode === 'heli' ? snd.master : soundPanner(heli.x, heli.z, 1), 95, 0.8, snd.ac.currentTime, 0.09, 0.1 * heli.rpm);
+  }
+  need = true;
+}
+// Its boxes, from where it stands, with +x to its nose.
+function heliParts(L, now) {
+  const b = (x, y, z, sx, sy, sz, color, kind) => box(L, x, y, z, sx, sy, sz, color, -1, kind || 0);
+  const glass = [0.1, 0.13, 0.18], on = heli.rpm > 0;
+  for (const z of [-0.95, 0.95]) {
+    b(0.1, 0, z, 3.6, 0.1, 0.14, C.wire);
+    for (const x of [-0.8, 1]) b(x, 0.1, z * 0.92, 0.1, 0.5, 0.1, C.wire);
+  }
+  b(-0.1, 0.55, 0, 2.3, 1.5, 1.7, PAINT);
+  b(1.45, 0.55, 0, 0.8, 0.72, 1.5, PAINT);
+  b(1.35, 1.27, 0, 0.9, 0.74, 1.5, glass);
+  b(1.87, 0.75, 0, 0.1, 0.5, 1.2, glass);
+  for (const z of [-0.74, 0.74]) b(1.79, 1.27, z, 0.07, 0.78, 0.07, C.wire);
+  b(1.35, 2.0, 0, 0.94, 0.06, 1.54, PAINT);
+  b(-0.3, 2.05, 0, 1.5, 0.32, 0.9, C.wire);
+  b(0, 2.37, 0, 0.16, 0.42, 0.16, C.wire);
+  b(-2.95, 1.3, 0, 3.4, 0.3, 0.3, PAINT);
+  b(-4.45, 1.3, 0, 0.5, 1.4, 0.1, PAINT);
+  b(-4.0, 1.5, 0, 0.45, 0.06, 1.3, C.wire);
+  b(0.3, 0.95, -0.9, 0.14, 0.12, 0.1, [1, 0.2, 0.2], on ? 6 : 0);
+  b(0.3, 0.95, 0.9, 0.14, 0.12, 0.1, [0.2, 1, 0.4], on ? 6 : 0);
+  if (on) b(-4.45, 2.7, 0, 0.14, 0.14, 0.14, [1, 1, 1], 2);
+  if (mode === 'heli') b(1.8, 0.42, 0, 0.2, 0.14, 0.3, [1, 0.96, 0.84], 6);
+}
+// The vehicles and whoever stands by: each is drawn from where it is, turned as it is.
+function vehiclesDraw(u, now) {
+  if (!park) return;
+  // Each part has its own boxes on the card, and they are only sent again when they changed: the
+  // helicopter's never do, as it is its place that changes.
+  if (!vbatch) vbatch = {};
+  const part = (name, list, m) => {
+    const p = vbatch[name] || (vbatch[name] = { b: batch(cubeMesh(), gl.TRIANGLES), last: [] });
+    if (list.length !== p.last.length || list.some((v, i) => v !== p.last[i])) { p.b.set(list, gl.DYNAMIC_DRAW); p.last = list; }
+    gl.uniformMatrix4fv(u.model, false, m);
+    p.b.draw();
+  };
+  if (cam.y < ROOF - 1) hall.draw();
+  let L = [];
+  forkParts(L, now);
+  part('fork', L, forkMat());
+  const hm = heliMat();
+  L = [];
+  heliParts(L, now);
+  part('heli', L, hm);
+  // Its rotors: four blades on the mast, and two at the tail.
+  L = [];
+  box(L, 0, 0, 0, 8.6, 0.05, 0.32, C.wire, -1, 0); box(L, 0, 0, 0, 0.32, 0.05, 8.6, C.wire, -1, 0); box(L, 0, -0.05, 0, 0.44, 0.14, 0.44, C.post, -1, 0);
+  part('rotor', L, mulMat(hm, modelMat(0, 2.8, 0, heli.spin, 0, 0)));
+  L = [];
+  box(L, 0, -0.65, 0, 0.14, 1.3, 0.04, C.wire, -1, 0); box(L, 0, -0.07, 0, 1.3, 0.14, 0.04, C.wire, -1, 0);
+  part('tail', L, mulMat(hm, modelMat(-4.45, 2.1, 0.12, 0, heli.spin * 2.7, 0)));
+  // The supervisor, seen by the camera that left them: boots, a vest and a hard hat.
+  if (mode === 'cam' && me.born) {
+    L = [];
+    for (const z of [-0.1, 0.1]) box(L, 0, 0, z, 0.16, 0.86, 0.15, C.wire, -1, 0);
+    box(L, 0, 0.86, 0, 0.24, 0.6, 0.42, PAINT, -1, 0);
+    for (const z of [-0.27, 0.27]) box(L, 0, 0.9, z, 0.12, 0.54, 0.1, PAINT, -1, 0);
+    box(L, 0, 1.48, 0, 0.2, 0.22, 0.2, [0.78, 0.64, 0.52], -1, 0);
+    box(L, 0.02, 1.68, 0, 0.3, 0.1, 0.28, [0.95, 0.95, 0.92], -1, 0);
+    part('me', L, modelMat(me.x, me.h, me.z, me.yaw, 0, 0));
+  }
+  gl.uniformMatrix4fv(u.model, false, IDENT);
 }
 
 // ---- Search (/): live package/stack/tag filter with glowing vertical locator
@@ -2544,7 +3460,6 @@ function findFly(stepDir) {
   if (!find.list.length) return;
   find.idx = (find.idx + (stepDir || 1) + find.list.length) % find.list.length;
   const it = find.list[find.idx], v = it.now;
-  if (fork.on) driveStop();
   takeOver();
   select(scene.P[it.pi] ? scene.P[it.pi].id : null, it);
   goTo(lookFrom([v[0] - 8, v[1] + v[6] + 7, v[2] + 10], [v[0], v[1] + v[6] + v[4] / 2, v[2]]));
@@ -2595,7 +3510,7 @@ function postcardCanvas() {
   const focus = picked ? describe(picked).title
     : find.open && find.q.trim() ? 'search "' + find.q.trim() + '" (' + find.list.length + ')'
     : selected !== null && scene.P.find(p => p.id === selected) ? scene.P.find(p => p.id === selected).name
-    : (location.hash.slice(1) || (fork.on ? 'forklift' : 'overview'));
+    : mode === 'cam' ? location.hash.slice(1) || 'overview' : { walk: 'on foot', fork: 'from the forklift', heli: 'from the helicopter' }[mode];
   g.textAlign = 'left';
   g.fillText('CI floor: ' + data.repo + ' · ' + focus, pad, h - bar / 2);
   const t = scene.total, stamp = t.newest ? clock(t.newest) : clock(Date.now() / 1000);
@@ -2669,10 +3584,8 @@ function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   resize();
-  walk(dt, shift);
-  forkStep(dt, shift, now);
+  playerStep(dt, shift, now);
   boardTurn(dt);
-  marqueesStep(now);
   if (tour) tourStep(dt);
   else if (ride) rideStep();
   if (fly) {
@@ -2709,7 +3622,9 @@ function frame(now) {
   soundStep(blinkEdge);
   if (!need) return;
   need = false;
+  const t0 = PERF ? performance.now() : 0;
   draw(blink);
+  if (PERF) perfNote(performance.now() - t0, now, perf.now);
 }
 
 // ---- Replay: the page keeps the readings it has seen, and they can be gone
@@ -2779,9 +3694,16 @@ function replayStrip() {
 // ---- Data
 let raw = '', started = false;
 function view() {
-  const name = location.hash.slice(1);
-  for (const a of $('views').querySelectorAll('a')) a.classList.toggle('on', a.hash === '#' + (name || 'overview'));
+  const name = location.hash.slice(1) || HOME;
+  for (const a of document.querySelectorAll('#modes a, #views a')) a.classList.toggle('on', a.hash === (mode === 'cam' ? '#' + name : mode === 'walk' ? '#walk' : ''));
   return scene && scene.views[name];
+}
+// Shows the panels in full, or only what one needs on the way.
+function panels(full) {
+  const slim = full === undefined ? !document.body.classList.contains('slim') : !full;
+  document.body.classList.toggle('slim', slim);
+  $('more').setAttribute('aria-expanded', !slim);
+  $('more').classList.toggle('on', !slim);
 }
 async function load() {
   try {
@@ -2801,8 +3723,17 @@ async function load() {
       tourCut();
       soundEvents(events);
       if (!started) {
-        goTo(view() || scene.views.overview, true);
+        // The page opens on the supervisor, who has just come down to the floor, unless it was asked for a viewpoint.
+        const to = view();
+        goTo(to || scene.views.overview, true);
         if (location.hash === '#tour' || location.hash === '#tv') tourStart(location.hash === '#tv');
+        else if (!to) {
+          playerStep(0, false, performance.now());
+          Object.assign(cam, { x: me.x - 16 * Math.cos(me.yaw), y: 9, z: me.z - 16 * Math.sin(me.yaw), yaw: me.yaw, pitch: -0.3 });
+          panels(false);
+          walkStart();
+          trans.dur = 1.8;
+        }
       }
       started = true;
     }
@@ -2826,8 +3757,8 @@ function start() {
   if (matchMedia('(pointer: coarse)').matches) $('help').textContent = 'Drag to look · two fingers to move, apart or together to zoom · tap a box for details';
   prog = program();
   const cube = cubeMesh(), edges = edgeMesh();
-  solid = batch(cube, gl.TRIANGLES); moving = batch(cube, gl.TRIANGLES);
-  frames = batch(edges, gl.LINES); movingFrames = batch(edges, gl.LINES);
+  solid = batch(cube, gl.TRIANGLES); moving = batch(cube, gl.TRIANGLES); jobBoxes = batch(cube, gl.TRIANGLES);
+  frames = batch(edges, gl.LINES); movingFrames = batch(edges, gl.LINES); jobFrames = batch(edges, gl.LINES);
   atlas();
   resize();
   load();
@@ -2844,13 +3775,18 @@ function start() {
   addEventListener('hashchange', () => {
     const name = location.hash.slice(1);
     const to = view();
-    if (fork.on) driveStop();
     if (name === 'tour' || name === 'tv') tourStart(name === 'tv');
-    else goTo(to);
+    else if (name === 'walk') walkStart();
+    else if (name) goTo(to);
   });
   addEventListener('resize', () => { need = true; });
   darkQuery.addEventListener('change', () => { theme(); if (data) build(true); });
   $('drive').onclick = toggleDrive;
+  $('flyb').onclick = toggleFly;
+  $('map').onclick = planClick;
+  $('more').onclick = () => panels();
+  // A key after a click on one of these is for the floor, not for the button again.
+  for (const id of ['modes', 'views']) $(id).addEventListener('click', () => setTimeout(() => canvas.focus(), 0));
   $('night').onclick = toggleNight;
   $('help').onclick = () => { $('keys').hidden = !$('keys').hidden; };
   $('again').onclick = () => replayShow(replay < 0 ? seen.length - 2 : replay - 1, true);

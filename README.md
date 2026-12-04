@@ -103,17 +103,19 @@ to `/sync.txt`.
 
 `/floor` shows the same running pipelines as a warehouse floor in 3D, to see
 where jobs pile up. It is one static page without dependencies that draws
-`/floor.json` with WebGL 2 and reads it again every 30 seconds. Jobs move from
-left to right through four areas, and a box is a job:
+`/floor.json` with WebGL 2 and reads it again every 30 seconds. Whoever opens
+it is the supervisor of the floor: they stand between the staged jobs of two
+pull requests and look east, the way the jobs go. Jobs move away from there
+through four areas, and a box is a job:
 
 | On the floor | Meaning |
 | --- | --- |
-| Small grey cubes on the left, a row per pipeline | Staged jobs: created, but waiting for jobs they depend on. Only their number is known |
+| Small grey cubes at the west end, a row per pipeline | Staged jobs: created, but waiting for jobs they depend on. Only their number is known |
 | Blue boxes in a lane per set of runner tags | Jobs waiting for a runner with those tags. Each stands on a post that is 1 m high for every 10 minutes it has waited |
-| Painted bays to the right of each lane | The most jobs seen running at once with those tags in the past week |
+| Painted bays to the east of each lane | The most jobs seen running at once with those tags in the past week |
 | Green boxes in the bays | Running jobs. The frame is how long the job usually takes, the fill how long it has run |
 | Orange box with a blinking beacon | A job that runs unusually long (the `!` of the other pages) |
-| Dark cubes in frames on the right | Finished jobs of a stack; the frame is all of its jobs |
+| Dark cubes in frames at the east end | Finished jobs of a stack; the frame is all of its jobs |
 | Red boxes in a red frame | Failed jobs of a pipeline; pale ones are allowed to fail |
 | A burst red box, a whole one, one with an hourglass | A job that failed in its script, through its runner or GitLab, or by running out of time |
 | A grey strap around a red box | The job also fails in another branch or pull request, so it was probably not broken here |
@@ -125,8 +127,11 @@ left to right through four areas, and a box is a job:
 | Belts from the bays to the docks | They carry the jobs that finished since the last reading, as parcels, to the lorry or train of their pipeline, and those that failed to the cage |
 | A robot at a bay | The runner. An outline is a bay that is not in use; one that scratches its head has a job that runs unusually long; one hanging its head had a runner failure |
 | Arcs over a selected pipeline | Its jobs across the four areas: staged to waiting, waiting to running, running to finished or failed |
-| The board at the back | The jobs that have run the longest. Clicking a line goes to the job |
+| The board over the end of the bays | The jobs that have run the longest. It hangs from the roof and faces the supervisor. Clicking a line goes to the job |
 | The cat | It sits on the job that has run the longest. It is not a job |
+| Anything yellow | Not a job either: the forklift and the helicopter, the bays they are parked in, the rails of the lookout, and the vest of the supervisor |
+| The deck on legs next to the forklift | The lookout. Its stairs lead 4 m up, from where one sees over the crates to the lanes and the bays |
+| The girders and lamps overhead | The hall. It and what hangs from it are only drawn for one who is under its roof, as they would hide the floor from above |
 
 The volume of a box is the job's usual run time, so `llvm` is a crate and
 `zlib` a parcel. This makes the common bottlenecks look different. A shortage of
@@ -138,21 +143,54 @@ little in the lanes.
 Colors show the state of a job, not its pipeline. Clicking a box, or a row in
 the list of pipelines, selects a pipeline and dims all others. Hovering over a
 box shows the job, and clicking it adds links to the job on GitLab and to the
-pipeline's page. Drag to look around, move with `W` `A` `S` `D` (`Q` and `E`
-for down and up, `Shift` to go faster), and scroll to zoom. `/floor#waiting`
-and the other viewpoints can be linked to. Names are part of the hall and not
-text over it: the four areas have overhead signs, the tags of a set of runners
-hang from its crane rail, and a pipeline's name is on a banner on its lorry or
-train. Hovering gives the numbers.
+pipeline's page.
+
+There are three ways to get around, and one to look from elsewhere:
+
+| | How | Keys |
+| --- | --- | --- |
+| On foot | The page opens this way, 1.7 m above the floor. Crates, racks and lorries are in the way, as they would be | `W` `A` `S` `D` to walk, `Shift` to run, drag to look, scroll for a closer look |
+| The forklift | It is parked where the aisle of the supervisor opens. `Enter` next to it gets in, and `Enter` again gets out where it then stands | `W` `S` to drive, `A` `D` to steer, `Q` `E` for the forks, `H` to honk, `V` for the view from behind |
+| The helicopter | It is on its pad next to the forklift, and is entered and left the same way. It can be set down on anything, and one who gets out in the air is landed first | `W` `S` to fly on or back, `A` `D` to turn, `E` `Q` to go up and down, `Shift` for speed, `V` for the view from the seat |
+| A viewpoint | `Overview` and the other viewpoints, the tour, the search and a click on the board move a camera and leave the supervisor where they stand. `Enter` goes back to them | `W` `A` `S` `D` `Q` `E` move the camera, scroll zooms |
+
+`F` gets into the forklift from anywhere, and a double click on the floor, or
+a click on the plan in the corner, puts the supervisor there. The plan shows
+every job as a dot of its color with east at the top, so that a queue shows to
+somebody who stands behind a crate. While one walks, drives or flies the
+panels are reduced to a title and the numbers; `I` or the button with three
+lines shows them in full. When the mouse is left alone, a dot marks the
+middle of the view, and what is under it and within 30 m is described as if
+the mouse were over it.
+
+Everything is seen looking east, the overview from above too, so that the
+runners are side by side across the screen and a sign needs one face to be
+read. Names are part of the hall and not text over it. A pull request has its
+number and branch on a board at the head of its staged jobs, and the bar under
+that board is its jobs by state, in the order of the floor. The runners are
+grouped by the architecture in their tags, with one large board for a group
+that hangs from the roof, and the sign of a lane only says what differs within
+it, such as `LARGE PUB`. The names of the groups and of the four areas are
+also painted on the floor. That is for one who flies or looks from above, who
+does not see what hangs from the roof: a name is read from a board or from
+the floor, never from both. The post under a waiting job changes tone every
+metre, which is every 10 minutes. Hovering gives the full tags and the numbers.
+`/floor#waiting` and the other viewpoints can be linked to.
 
 `T` starts a tour, in which the camera visits what matters most: the longest
 wait, the job furthest over its usual time, the pipeline with the most
 failures. `/floor#tv` is the tour without the panels, for a screen on a wall.
-`R` rides the selected job, `F` puts you in a forklift (`H` honks, `Q` and `E`
-work the forks), `/` finds jobs by name, stack or tags with spires over the
-matches, `P` saves a timestamped PNG postcard of the view, `,` and `.` step
+`R` rides the selected job, `/` finds jobs by name, stack or tags with spires
+over the matches, `P` saves a timestamped PNG postcard of the view, `,` and `.` step
 through the last 40 readings the page has seen, `N` cycles day, night and night
 by the clock, and `M` turns sound on. `?` lists the keys.
+
+`/floor?perf` shows in a corner what a frame costs on the machine at hand:
+the time from frame to frame, the part of it that is JavaScript, and how many
+boxes were built for it. The boxes of the jobs are kept from one frame to the
+next while nothing about a job changed; `/floor?check` builds them again every
+frame all the same and counts the frames in which they differ, which should be
+none.
 
 A job only moves when a reading showed that it did. What else moves, such as a
 robot at work or the cat's tail, says nothing, and stops a minute after the
