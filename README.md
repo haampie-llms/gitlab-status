@@ -293,6 +293,25 @@ cargo test
 cargo build --release
 ```
 
+The floor is a page of its own and has its own checks, which take half a
+minute and need Node 22 or later and a Chromium (`$CHROMIUM`, or `chromium` on
+the path):
+
+```sh
+node tests/floor/suite.js
+```
+
+They open `src/floor.html` in one headless browser with the readings in
+`tests/floor/data`: that it loads, that walking, driving, flying, the lookout
+and the viewpoints do what they should, that the kept boxes of the jobs are
+never stale, that the page stops drawing when it is left alone, and that 17
+fixed views are drawn as before, byte for byte. Those pictures depend on the
+renderer of the machine, so they are kept in `target/floor-golden` and not in
+the repository; the first run takes them. To see that a change leaves the
+picture alone, run the checks before the change and again after it, and after
+a change that is meant to alter the picture take new ones with
+`UPDATE=1 node tests/floor/suite.js golden`.
+
 `./build-linux.sh` builds a static `x86_64` Linux binary to
 `target/x86_64-unknown-linux-musl/release/gitlab-status`, on Linux as well as
 on macOS. rustup installs the Rust target by itself (`rust-toolchain.toml`).
