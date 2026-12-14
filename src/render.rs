@@ -278,6 +278,10 @@ th[scope=row] { position: static; }
 table.fit { width: auto; min-width: 0; table-layout: auto; }
 p.sub { color: var(--dim); }
 tr:hover td { background: var(--hover); }
+/* The other columns of the overview have fixed widths that add up to some
+   58em. Branch, the only link to the page of a branch without a pull request,
+   gets the rest, and keeps at least 16em of it on a narrow screen. */
+table.pipes { min-width: 74em; }
 col.status { width: 7em; } col.pr { width: 5em; } col.progress { width: 9.5em; }
 col.jobs { width: 5.5em; } col.count { width: 7em; }
 col.stacks { width: 11em; } col.time { width: 6em; } col.id { width: 6em; }
@@ -1145,7 +1149,7 @@ fn index(st: &State, cfg: &Config, now: i64) -> String {
         let total = busy_total(st, true).filter(|_| running).map(|t| format!("<p class=\"sub\">In total: {t}.</p>\n"));
         let _ = write!(
             out,
-            "<h2 id=\"{}\">{} ({})</h2>\n{}<table>\n\
+            "<h2 id=\"{}\">{} ({})</h2>\n{}<table class=\"pipes\">\n\
              <colgroup><col class=\"status\"><col class=\"pr\"><col>{}<col class=\"jobs\"><col class=\"count\">\
              <col class=\"stacks\"><col class=\"time\"><col class=\"id\"></colgroup>\n\
              <tr><th>Status</th><th>PR</th><th>Branch</th>{}<th>Jobs</th><th>Failed jobs</th>\
@@ -2562,7 +2566,7 @@ mod tests {
         assert!(html.contains(
             "<h2 id=\"running\">Running (2)</h2>\n<p class=\"sub\">In total: 14 jobs running, \
              7 <abbr title=\"Ready to run, but no runner has picked the job up yet\">waiting for a runner</abbr> \
-             (longest: 26m 3s).</p>\n<table>\n"
+             (longest: 26m 3s).</p>\n<table class=\"pipes\">\n"
         ));
         assert_eq!(html.matches("In total").count(), 1);
         assert!(index_text(&st, &cfg, 1796081600).contains(
@@ -2746,7 +2750,7 @@ mod tests {
         let html = index(&st, &cfg, 1796081600);
         // No introduction, and no total before a pipeline's jobs were read.
         assert!(html.contains("<h1>GitLab CI status: org/repo</h1>\n<p><a href=\"#running\">Running (2)</a>"));
-        assert!(html.contains("<h2 id=\"running\">Running (2)</h2>\n<table>"));
+        assert!(html.contains("<h2 id=\"running\">Running (2)</h2>\n<table class=\"pipes\">"));
         for ((title, anchor), n) in SECTIONS.iter().zip(ANCHORS).zip([2, 1, 1]) {
             assert!(html.contains(&format!("<h2 id=\"{anchor}\">{title} ({n})</h2>")), "{title}");
             assert!(html.contains(&format!("<a href=\"#{anchor}\">{title} ({n})</a>")), "{title}");
