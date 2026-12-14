@@ -945,19 +945,27 @@ impl State {
     fn pick(&mut self, now: i64, refresh: i64) -> Option<Task> {
         for p in self.pipelines.values_mut().rev() {
             if p.commit_dirty || p.bridges_dirty || p.jobs_dirty || p.counts_dirty {
+                // `checked` is when the counts were last asked for. A task
+                // without them leaves it alone, and takes them along if they
+                // are due: while its stacks are being generated, a pipeline
+                // has its trigger jobs read again for every new child, which
+                // would otherwise put its counts off until all have come.
+                let counts = p.counts_dirty || (is_active(&p.status) && p.checked + refresh <= now);
                 let task = Task::Parent {
                     id: p.id,
                     commit: p.commit_dirty,
                     bridges: p.bridges_dirty,
                     jobs: p.jobs_dirty,
-                    counts: p.counts_dirty,
+                    counts,
                 };
                 p.commit_dirty = false;
                 p.bridges_dirty = false;
                 p.jobs_dirty = false;
-                p.counted |= p.counts_dirty;
+                p.counted |= counts;
                 p.counts_dirty = false;
-                p.checked = now;
+                if counts {
+                    p.checked = now;
+                }
                 return Some(task);
             }
             let children = p.stacks.iter_mut().filter_map(|s| s.child.as_mut());
@@ -1177,6 +1185,27 @@ mod tests {
             status: status.into(),
             downstream: down.map(|(id, s)| (id, s.to_string(), 110, 120)),
         }
+    }
+
+    #[test]
+    fn new_children_do_not_put_off_counts() {
+        let mut s = State::default();
+        s.apply_parent(info(10, "running", 100));
+        let p = || Task::Parent { id: 10, commit: true, bridges: true, jobs: true, counts: true };
+        assert_eq!(s.next_task(1000, 300), Some(p()));
+        s.pipelines.get_mut(&10).unwrap().stacks.push(Stack { name: "e4s".into(), status: "created".into(), child: None });
+        // A child every two minutes: its trigger jobs are read again each time,
+        // and the counts go along once five minutes have passed since the last.
+        let mut counted = Vec::new();
+        for (i, at) in (1120..2000).step_by(120).enumerate() {
+            s.apply_child(info(11 + i as u64, "running", at));
+            match s.next_task(at, 300) {
+                Some(Task::Parent { bridges: true, counts, .. }) => counted.push(counts),
+                other => panic!("{other:?}"),
+            }
+            s.done();
+        }
+        assert_eq!(counted, [false, false, true, false, false, true, false, false]);
     }
 
     #[test]
