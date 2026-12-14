@@ -2,7 +2,7 @@
 //! copies for nginx's `gzip_static`. Only dirty refs are regenerated, and files
 //! are rewritten only when their content changes so ETags stay stable.
 
-use crate::state::{pr_ref, Active, Job, Pipeline, Queued, Running, State, Usual, MAX_RUNNING};
+use crate::state::{pr_ref, Active, Generate, Job, Pipeline, Queued, Running, State, Usual, MAX_RUNNING};
 use crate::{log, time, Config, Shared};
 use flate2::{write::GzEncoder, Compression};
 use std::collections::hash_map::DefaultHasher;
@@ -294,6 +294,8 @@ footer { margin-top: 3em; padding-top: 0.8em; border-top: 1px solid var(--line);
   background: var(--line); border-radius: 0.3em; overflow: hidden; }
 .bar > span { display: block; height: 100%; background: var(--run); }
 .bar.bad > span { background: var(--bad); }
+.bar.prelim { background: repeating-linear-gradient(90deg, var(--line) 0 0.35em, transparent 0.35em 0.6em); }
+.bar.prelim + .pct { color: var(--dim); }
 .slow { font-weight: bold; text-decoration: none; cursor: help; }
 .pct { display: inline-block; width: 2.6em; text-align: right; font-variant-numeric: tabular-nums; }
 ";
@@ -806,15 +808,22 @@ fn detail(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, lead: &[
                     done as u64 * 100 / total.max(1) as u64
                 ),
                 n => format!(
-                    "{} of {} done so far, {n} of {} stacks have not started",
+                    "{} of {} done so far ({}%); more will come, as {n} of {} stacks {} still being generated",
                     thousands(done),
                     thousands(total),
-                    p.stacks.len()
+                    done as u64 * 100 / total.max(1) as u64,
+                    p.stacks.len(),
+                    if n == 1 { "is" } else { "are" },
                 ),
             };
             fact(out, "Jobs", "", &value);
         }
         Some((_, total)) => fact(out, "Jobs", "", &thousands(total)),
+        None if going && p.unstarted() > 0 => {
+            let value = format!("not known yet, as {} of {} stacks {} still being generated", p.unstarted(),
+                p.stacks.len(), if p.unstarted() == 1 { "is" } else { "are" });
+            fact(out, "Jobs", "", &value);
+        }
         None => {}
     }
     let mut failed = match (loaded, hard) {
@@ -924,10 +933,24 @@ fn detail(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, lead: &[
             ("canceled", "canceled"),
             ("created", "not started yet"),
         ];
-        let quiet = |status: &str| QUIET.iter().any(|q| q.0 == status);
-        let mut active: Vec<&crate::state::Stack> =
-            p.stacks.iter().filter(|s| !quiet(s.effective_status())).collect();
-        active.sort_by_key(|s| (rank(s.effective_status()), s.name.as_str()));
+        // A stack whose jobs are being generated gets a row too: what its
+        // generate job in the parent does is all there is to say about it.
+        let generating: HashMap<&str, Generate> = match busy {
+            true => p.ungenerated().into_iter().filter(|(_, g)| *g != Generate::Unknown).collect(),
+            false => HashMap::new(),
+        };
+        let quiet = |s: &crate::state::Stack| {
+            QUIET.iter().any(|q| q.0 == s.effective_status()) && !generating.contains_key(s.name.as_str())
+        };
+        // Where a stack sorts: one that generates as a running one, one whose
+        // generate job waits for a runner as a pending one.
+        let order = |s: &crate::state::Stack| match generating.get(s.name.as_str()) {
+            Some(Generate::Running(_)) => rank("running"),
+            Some(_) => rank("pending"),
+            None => rank(s.effective_status()),
+        };
+        let mut active: Vec<&crate::state::Stack> = p.stacks.iter().filter(|s| !quiet(s)).collect();
+        active.sort_by_key(|s| (order(s), s.name.as_str()));
         out.push_str("<h2>Stacks</h2>\n");
         if !active.is_empty() {
             let _ = write!(
@@ -937,6 +960,10 @@ fn detail(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, lead: &[
                 if busy { "<th>Running</th><th title=\"Jobs waiting for a runner\">Waiting</th>" } else { "" },
             );
             for s in active {
+                if let Some(g) = generating.get(s.name.as_str()) {
+                    generating_row(out, &s.name, *g, p.active_at);
+                    continue;
+                }
                 let status = s.effective_status();
                 out.push_str("<tr><td>");
                 match &s.child {
@@ -978,7 +1005,7 @@ fn detail(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, lead: &[
         }
         let counts: Vec<String> = QUIET
             .iter()
-            .map(|(status, word)| (p.stacks.iter().filter(|s| s.effective_status() == *status).count(), word))
+            .map(|(status, word)| (p.stacks.iter().filter(|s| quiet(s) && s.effective_status() == *status).count(), word))
             .filter(|(n, _)| *n > 0)
             .map(|(n, word)| format!("{n} {word}"))
             .collect();
@@ -1402,19 +1429,24 @@ fn thousands(n: u32) -> String {
 }
 
 /// Renders a progress bar table cell with percentage and exact-count tooltip.
-/// Sets the bar red when `bad` is true, or shows "starting" while `unstarted > 0`.
+/// Sets the bar red when `bad` is true. While `unstarted > 0` stacks still have
+/// their jobs generated, the jobs so far are a preliminary count: the bar has a
+/// dashed track and a dimmed percentage, or reads "generating" before any
+/// stack has its jobs.
 fn progress_cell(progress: Option<(u32, u32)>, bad: bool, unstarted: usize) -> String {
+    let more = || format!("{} still being generated", plural_be(unstarted, "stack"));
     match progress {
+        None if unstarted > 0 => format!("<td class=\"other\" title=\"{}\">generating</td>", more()),
         None => "<td></td>".to_string(),
-        Some(_) if unstarted > 0 => {
-            format!("<td class=\"other\" title=\"{unstarted} stacks have not started yet\">starting</td>")
-        }
         Some((done, total)) => format!(
-            "<td title=\"{} of {} jobs done\"><span class=\"bar{}\"><span style=\"width:{pct}%\"></span></span>\
+            "<td title=\"{} of {}{} jobs done{}\"><span class=\"bar{}{}\"><span style=\"width:{pct}%\"></span></span>\
              <span class=\"pct\">{pct}%</span></td>",
             thousands(done),
+            if unstarted > 0 { "at least " } else { "" },
             thousands(total),
+            if unstarted > 0 { format!(" so far; {}, so more will come", more()) } else { String::new() },
             if bad { " bad" } else { "" },
+            if unstarted > 0 { " prelim" } else { "" },
             pct = done as u64 * 100 / total.max(1) as u64,
         ),
     }
@@ -1433,12 +1465,42 @@ fn jobs_cell(progress: Option<(u32, u32)>, unstarted: usize) -> String {
     }
 }
 
+/// A row of the Stacks table for a stack whose jobs are being generated, as
+/// of `at`: its generate job runs, or waits for a runner. It counts as one
+/// running or waiting job, which is what the parent's own job is.
+fn generating_row(out: &mut String, name: &str, g: Generate, at: i64) {
+    let (class, text, title, cells) = match g {
+        Generate::Running(since) => {
+            ("running", "● generating", format!("Its jobs are being generated, since {}", when(since)), (1, ""))
+        }
+        _ => ("other", "○ waiting", "The job that generates its jobs waits for a runner".to_string(), (0, "1")),
+    };
+    let since = match g {
+        Generate::Running(t) | Generate::Waiting(t) if t > 0 => format!(" for {}", took((at - t).max(0))),
+        _ => String::new(),
+    };
+    let _ = write!(
+        out,
+        "<tr><td>{}</td><td class=\"{class}\" title=\"{}\">{text}{since}</td><td></td><td class=\"num\"></td>\
+         <td class=\"num\">{}</td><td class=\"num\">{}</td><td class=\"num\"></td></tr>\n",
+        Esc(name),
+        Esc(&title),
+        if cells.0 > 0 { "1" } else { "" },
+        cells.1,
+    );
+}
+
 fn failed_stacks(p: &Pipeline) -> Vec<&str> {
     p.stacks.iter().filter(|s| s.effective_status() == "failed").map(|s| s.name.as_str()).collect()
 }
 
 fn plural(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// `1 stack is`, `3 stacks are`.
+fn plural_be(n: usize, what: &str) -> String {
+    format!("{} {}", plural(n, what), if n == 1 { "is" } else { "are" })
 }
 
 /// Returns whether any job was listed.
@@ -1521,6 +1583,23 @@ fn pipeline_text(out: &mut String, st: &State, cfg: &Config, also: &Elsewhere, p
     }
     if !p.stacks.is_empty() {
         let _ = write!(out, "stacks: {}\n", stack_summary(p));
+    }
+    if !is_done(&p.status) && p.active_at > 0 {
+        let generating: Vec<String> = p
+            .ungenerated()
+            .into_iter()
+            .filter_map(|(name, g)| match g {
+                Generate::Running(t) => Some(format!("{name} (for {})", took((p.active_at - t).max(0)))),
+                Generate::Waiting(t) if t > 0 => {
+                    Some(format!("{name} (waiting for a runner for {})", took((p.active_at - t).max(0))))
+                }
+                Generate::Waiting(_) => Some(format!("{name} (waiting for a runner)")),
+                Generate::Unknown => None,
+            })
+            .collect();
+        if !generating.is_empty() {
+            let _ = write!(out, "jobs being generated: {}\n", generating.join(", "));
+        }
     }
     if !is_done(&p.status) && p.active_at > 0 {
         let _ = write!(out, "{}, as of {}\n", active_summary(p, false), when(p.active_at));
@@ -1824,6 +1903,9 @@ const FLOOR_HTML: &str = include_str!("floor.html");
 /// `pool` is an index into `pools` and `usual` the median run time of earlier
 /// runs (0 if unknown). `gone` are the pipelines that ended in the last quarter
 /// of an hour, so that the page can show how one that left the floor ended.
+/// `generating` are the stacks whose jobs are still to come, as `[stack, what,
+/// since]`: `what` is `run` while the job that generates them runs, `wait`
+/// while it waits for a runner, and empty if it is neither (yet).
 /// The time itself is left out, so that the file only changes when a pipeline does.
 fn floor_json(st: &State, cfg: &Config, also: &Elsewhere, now: i64) -> String {
     use serde_json::json;
@@ -1897,8 +1979,18 @@ fn floor_json(st: &State, cfg: &Config, also: &Elsewhere, now: i64) -> String {
                     "running": c.active.running_total, "pending": c.active.pending,
                     "run": run, "wait": wait, "fail": fail }));
             }
+            // The stacks whose jobs are still to come, with what their generate job does.
+            let generating: Vec<_> = p
+                .ungenerated()
+                .into_iter()
+                .map(|(stack, g)| match g {
+                    Generate::Running(t) => json!([stack, "run", t]),
+                    Generate::Waiting(t) => json!([stack, "wait", t]),
+                    Generate::Unknown => json!([stack, "", 0]),
+                })
+                .collect();
             json!({ "id": p.id, "name": name, "url": url, "at": p.active_at, "created": p.created,
-                "unstarted": p.unstarted(), "stacks": stacks })
+                "unstarted": p.unstarted(), "generating": generating, "stacks": stacks })
         })
         .collect();
     let pools: Vec<_> = waited
@@ -2680,7 +2772,9 @@ mod tests {
         assert!(html.contains("<td class=\"failed\" title=\"running, with failed jobs\">✗ failing</td>"));
         assert!(
             html.contains(
-                "<td class=\"other\" title=\"1 stacks have not started yet\">starting</td><td class=\"num\">≥ 100</td>"
+                "<td title=\"30 of at least 100 jobs done so far; 1 stack is still being generated, so more will come\">\
+                 <span class=\"bar bad prelim\"><span style=\"width:30%\"></span></span><span class=\"pct\">30%</span></td>\
+                 <td class=\"num\">≥ 100</td>"
             ),
             "total still growing"
         );
@@ -2691,18 +2785,54 @@ mod tests {
         );
         assert_eq!(jobs_cell(Some((1020, 5642)), 0), "<td class=\"num\">5,642</td>");
         assert_eq!(progress_cell(None, false, 0), "<td></td>");
+        assert_eq!(
+            progress_cell(None, false, 2),
+            "<td class=\"other\" title=\"2 stacks are still being generated\">generating</td>"
+        );
         assert_eq!((thousands(7), thousands(1000), thousands(1234567)), ("7".into(), "1,000".into(), "1,234,567".into()));
         let wip: Vec<&Pipeline> = st.pipelines.values().filter(|p| p.ref_ == "pr9_wip").collect();
         let also = Elsewhere::new(&st);
         let page = ref_page(&st, &cfg, &also, "pr9_wip", &wip);
         assert!(page.contains(
-            "<tr><th scope=\"row\">Jobs</th><td>30 of 100 done so far, 1 of 3 stacks have not started</td></tr>"
+            "<tr><th scope=\"row\">Jobs</th><td>30 of 100 done so far (30%); more will come, \
+             as 1 of 3 stacks is still being generated</td></tr>"
         ));
         assert!(page.contains("<p class=\"sub\">1 not started yet</p>"));
         assert!(page.contains(
             "<td class=\"running\">● running</td><td title=\"20 of 90 jobs done\"><span class=\"bar\">\
              <span style=\"width:22%\"></span></span><span class=\"pct\">22%</span></td><td class=\"num\">90</td>"
         ));
+        // Once the jobs of the parent are known, the stack that is still to come
+        // has a row with what the job that generates its jobs does.
+        {
+            let mut st: State = serde_json::from_str(&serde_json::to_string(&st).unwrap()).unwrap();
+            st.reindex();
+            let at = 1796081500;
+            let ml = Running { id: 401, name: "ml-generate".into(), started: at - 300, tags: "x86_64".into() };
+            st.apply_active(13, at, Active { running: vec![ml], running_total: 1, ..Active::default() }, vec![]);
+            let wip: Vec<&Pipeline> = st.pipelines.values().filter(|p| p.ref_ == "pr9_wip").collect();
+            let page = ref_page(&st, &cfg, &Elsewhere::new(&st), "pr9_wip", &wip);
+            assert!(page.contains(
+                "<tr><td>ml</td><td class=\"running\" title=\"Its jobs are being generated, since 2026-11-30 23:26 UTC\">\
+                 ● generating for 5m 0s</td><td></td><td class=\"num\"></td><td class=\"num\">1</td><td class=\"num\"></td>\
+                 <td class=\"num\"></td></tr>"
+            ));
+            assert!(!page.contains("not started yet"), "the stack is in the table, not counted below it");
+            let text = ref_text(&st, &cfg, &Elsewhere::new(&st), "pr9_wip", &wip);
+            assert!(text.contains("\njobs being generated: ml (for 5m 0s)\n"), "{text}");
+            let queued = Queued { id: 401, name: "ml-generate".into(), since: at - 1500 };
+            let wait = crate::state::Waiting { tags: "x86_64-win".into(), jobs: 1, since: at - 1500, listed: vec![queued], ..Default::default() };
+            st.apply_active(13, at, Active { pending: 1, pending_since: at - 1500, waiting: vec![wait], ..Active::default() }, vec![]);
+            let wip: Vec<&Pipeline> = st.pipelines.values().filter(|p| p.ref_ == "pr9_wip").collect();
+            let page = ref_page(&st, &cfg, &Elsewhere::new(&st), "pr9_wip", &wip);
+            assert!(page.contains(
+                "<tr><td>ml</td><td class=\"other\" title=\"The job that generates its jobs waits for a runner\">\
+                 ○ waiting for 25m 0s</td><td></td><td class=\"num\"></td><td class=\"num\"></td><td class=\"num\">1</td>"
+            ));
+            let floor: serde_json::Value = serde_json::from_str(&floor_json(&st, &cfg, &Elsewhere::new(&st), at)).unwrap();
+            let wip = floor["pipelines"].as_array().unwrap().iter().find(|p| p["id"] == 13).unwrap();
+            assert_eq!(wip["generating"], serde_json::json!([["ml", "wait", at - 1500]]));
+        }
         assert_eq!(html.matches("<colgroup>").count(), 3);
         let pipes: Vec<&Pipeline> = st.pipelines.values().rev().filter(|p| p.ref_ == "pr7_feat/x").collect();
         let page = ref_page(&st, &cfg, &also, "pr7_feat/x", &pipes);

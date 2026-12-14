@@ -189,6 +189,22 @@ pub struct Child {
     pub active: Active,
 }
 
+/// The parent job that writes the jobs of a stack is named after it with this
+/// suffix; the trigger job that starts them has `-build`.
+const GENERATE: &str = "-generate";
+
+/// How far the generate job of a stack without a child pipeline is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Generate {
+    /// It runs, since then.
+    Running(i64),
+    /// It waits for a runner, since then (0 if unknown).
+    Waiting(i64),
+    /// It is not among the running and waiting jobs of the parent: it waits
+    /// for an earlier job, or was not listed.
+    Unknown,
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Stack {
     pub name: String,
@@ -243,6 +259,25 @@ impl Pipeline {
     /// While non-zero, the reported total job count is only a lower bound.
     pub fn unstarted(&self) -> usize {
         self.stacks.iter().filter(|s| s.child.is_none() && !is_final(&s.status)).count()
+    }
+
+    /// The non-final stacks whose child pipeline has not started yet, with how
+    /// far the job that generates it is, as of `active_at`.
+    pub fn ungenerated(&self) -> Vec<(&str, Generate)> {
+        let a = &self.active;
+        let unstarted = self.stacks.iter().filter(|s| s.child.is_none() && !is_final(&s.status));
+        unstarted
+            .map(|s| {
+                let job = format!("{}{GENERATE}", s.name);
+                let queued = || a.waiting.iter().flat_map(|w| &w.listed).find(|j| j.name == job);
+                let state = match (a.running.iter().find(|j| j.name == job), queued()) {
+                    (Some(j), _) => Generate::Running(j.started),
+                    (None, Some(j)) => Generate::Waiting(j.since),
+                    (None, None) => Generate::Unknown,
+                };
+                (s.name.as_str(), state)
+            })
+            .collect()
     }
 
     /// (finished, all) jobs across the child pipelines, once counted.
@@ -1142,6 +1177,32 @@ mod tests {
             status: status.into(),
             downstream: down.map(|(id, s)| (id, s.to_string(), 110, 120)),
         }
+    }
+
+    #[test]
+    fn ungenerated_stacks() {
+        let mut s = State::default();
+        s.apply_parent(info(10, "running", 100));
+        s.apply_bridges(
+            10,
+            vec![
+                bridge(1, "e4s-build", "running", Some((11, "running"))),
+                bridge(2, "hep-build", "created", None),
+                bridge(3, "win-build", "created", None),
+                bridge(4, "ml-build", "created", None),
+                bridge(5, "old-build", "skipped", None),
+            ],
+        );
+        let hep = Running { id: 7, name: "hep-generate".into(), started: 900, tags: String::new() };
+        let win = Queued { id: 8, name: "win-generate".into(), since: 800 };
+        let waiting = vec![Waiting { tags: "win".into(), jobs: 1, since: 800, listed: vec![win], ..Waiting::default() }];
+        s.apply_active(10, 1000, Active { running: vec![hep], running_total: 1, pending: 1, waiting, ..Active::default() }, vec![]);
+        let p = &s.pipelines[&10];
+        assert_eq!(p.unstarted(), 3);
+        assert_eq!(
+            p.ungenerated(),
+            [("hep", Generate::Running(900)), ("ml", Generate::Unknown), ("win", Generate::Waiting(800))]
+        );
     }
 
     #[test]

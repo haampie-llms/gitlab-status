@@ -241,7 +241,11 @@ outbound HTTPS requests and writes static files to disk.
 3. **Progress:** Every 5 minutes for each running pipeline, a single GraphQL
    query fetches job counts (total, finished, failed) across all child
    pipelines. This drives the progress display and detects new failures so
-   failed jobs are only re-fetched when the failure count changes. The same
+   failed jobs are only re-fetched when the failure count changes. While some
+   stacks still have their jobs generated, the count is of the jobs so far and
+   is shown as preliminary; the stacks to come are shown with what their
+   generate job in the parent pipeline does (running or waiting for a runner,
+   and for how long), as the jobs of the parent below tell. The same
    query returns currently running jobs (with start times) and pending jobs
    (with their names), both with the tags they need a runner to have and when
    they were ready to run.

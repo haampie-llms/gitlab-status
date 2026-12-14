@@ -1396,7 +1396,8 @@ function build(first) {
     const slices = n => Math.ceil(n / (RACK_W * RACK_H)) * PITCH;
     const name = s => s.name || 'pipeline';
     const sum = p.sum, facts = [];
-    if (sum.total) facts.push(num(sum.done) + ' of ' + num(sum.total) + ' finished');
+    // While stacks are still being generated, the total is only those of the others.
+    if (sum.total) facts.push(num(sum.done) + ' of ' + (p.unstarted ? 'at least ' : '') + num(sum.total) + ' finished');
     facts.push(sum.running + ' running');
     if (sum.pending) facts.push(sum.pending + ' waiting');
     if (sum.failed) facts.push(sum.failed + ' failed');
@@ -1591,6 +1592,15 @@ function dur(secs) {
   return Math.floor(secs / 3600) + 'h ' + Math.floor(secs % 3600 / 60) + 'm';
 }
 const clock = t => new Date(t * 1000).toISOString().slice(11, 16) + ' UTC';
+// What the stacks whose jobs are still to come wait for, as the pipeline's page says it.
+function generating(p) {
+  const all = p.generating || [], out = [];
+  const say = (what, list) => list.length && out.push(what + ': ' + list.map(([s, , t]) => s + (t ? ' for ' + dur(p.at - t) : '')).join(', '));
+  say('Jobs being generated', all.filter(g => g[1] === 'run'));
+  say('Waiting for a runner to generate the jobs', all.filter(g => g[1] === 'wait'));
+  say('Jobs not generated yet', all.filter(g => !g[1]));
+  return out;
+}
 // What there is to say about a box. Names come from GitLab, so they are only
 // ever set as text.
 function describe(target) {
@@ -1661,7 +1671,8 @@ function hud() {
   const order = P.map((p, i) => i).sort((a, b) => P[b].sum.running + P[b].sum.pending - P[a].sum.running - P[a].sum.pending);
   for (const i of order) {
     const p = P[i], s = p.sum;
-    const tr = row([p.name, s.total ? Math.floor(100 * s.done / s.total) + '%' : '', s.running, s.pending || '', s.failed || ''], 'td');
+    const done = s.total ? Math.floor(100 * s.done / s.total) + '%' + (p.unstarted ? ' so far' : '') : p.unstarted ? 'generating' : '';
+    const tr = row([p.name, done, s.running, s.pending || '', s.failed || ''], 'td');
     if (selected === p.id) tr.className = 'on';
     tr.onclick = () => select(selected === p.id ? null : p.id, null);
     body.appendChild(tr);
@@ -1671,7 +1682,7 @@ function hud() {
   if (picked) fill(sel, describe(picked), true);
   else if (selected !== null && P.some(p => p.id === selected)) {
     const p = P.find(p => p.id === selected);
-    fill(sel, { p, title: p.name, lines: [p.facts].concat(p.unstarted ? [p.unstarted + ' stacks have not been generated yet'] : []), at: p.at }, true);
+    fill(sel, { p, title: p.name, lines: [p.facts].concat(generating(p)), at: p.at }, true);
     sel.querySelector('p').remove();
   } else sel.textContent = '';
   $('side').classList.toggle('empty', !sel.textContent);
@@ -2327,7 +2338,7 @@ function stories() {
   const busy = pools.filter(q => q.r.length).sort((a, b) => b.r.length - a.r.length)[0];
   if (busy) out.push({ text: tags(busy) + ': ' + busy.r.length + ' jobs running', target: [busy.cols * BAY / 2, 0, busy.z0 + busy.wz / 2], dist: Math.max(26, busy.cols * BAY * 0.6),
     sub: 'The most seen running at once on these runners this week is ' + busy.peak + '.' });
-  const close = P.filter(p => p.sum.total > 20 && p.sum.done < p.sum.total).sort((a, b) => b.sum.done / b.sum.total - a.sum.done / a.sum.total)[0];
+  const close = P.filter(p => !p.unstarted && p.sum.total > 20 && p.sum.done < p.sum.total).sort((a, b) => b.sum.done / b.sum.total - a.sum.done / a.sum.total)[0];
   if (close) out.push({ text: close.name + ' is ' + Math.floor(100 * close.sum.done / close.sum.total) + '% done', target: [scene.xDone + 12, 1, close.z], dist: 30, pid: close.id, sub: close.facts });
   if (runs.length) out.push({ text: 'The jobs that have run longest', pose: scene.views.board, sub: 'Click a line of the board to go to its job.' });
   out.push({ text: P.length ? P.length + ' pipelines on the floor' : 'No pipeline is running', pose: scene.views.overview,
